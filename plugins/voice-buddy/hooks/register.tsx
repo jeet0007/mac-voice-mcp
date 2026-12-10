@@ -117,15 +117,32 @@ function noticeTyping($: EngineInterface): void {
   })
 }
 
-/** When this window's call started, or null when it has none (the call may have ended without Claude). */
+type CallHere = { owner: 'none' } | { owner: 'other' } | { owner: 'mine' | 'unbound'; startedAt: number | null }
+
+/** Whose call is on: this window's, another window's, or one the hook hasn't named a window for yet. */
+async function callHere($: EngineInterface, dir: string): Promise<CallHere> {
+  let call: { session?: unknown; startedAt?: unknown }
+  try {
+    call = JSON.parse(await $.fs.read(`${dir}/call.json`))
+  } catch {
+    return { owner: 'none' }
+  }
+  const startedAt = typeof call.startedAt === 'number' ? call.startedAt : null
+  if (typeof call.session !== 'string') return { owner: 'unbound', startedAt }
+  return call.session === (await $.session.id()) ? { owner: 'mine', startedAt } : { owner: 'other' }
+}
+
+/** When this window's call started, or null when it has none. */
 async function callStart($: EngineInterface, dir: string): Promise<number | null> {
   if (!onCall) return null
-  try {
-    const { startedAt } = JSON.parse(await $.fs.read(`${dir}/call.json`)) as { startedAt?: unknown }
-    return typeof startedAt === 'number' ? startedAt : null
-  } catch {
-    return null
-  }
+  const call = await callHere($, dir)
+  return call.owner === 'mine' || call.owner === 'unbound' ? call.startedAt : null
+}
+
+function leaveCall(): void {
+  onCall = false
+  inboxTimer?.cancel()
+  inboxTimer = null
 }
 
 /** 0:42, 12:05 */
@@ -177,23 +194,23 @@ async function readInbox($: EngineInterface, inbox: string): Promise<Array<{ fil
 /** On a call with Claude idle: hand what the user said to Claude as their next message. */
 async function deliverInbox($: EngineInterface): Promise<void> {
   if (!onCall || mainTurn || delivering || deliveryBroken) return
-  const dir = await voiceModeDir($)
-  if (!dir) return
-  if (!(await $.fs.exists(`${dir}/call.json`))) {
-    onCall = false
-    inboxTimer?.cancel()
-    inboxTimer = null
-    return
-  }
-  const entries = await readInbox($, `${dir}/inbox`)
-  if (!entries.length) return
+  // Taken before the first await, so a poll that starts while this one waits on the disk skips.
   delivering = true
   try {
+    const dir = await voiceModeDir($)
+    if (!dir) return
+    const call = await callHere($, dir)
+    // Another window's call, or none: the words aren't for this window, even if the call was here before.
+    if (call.owner === 'none' || call.owner === 'other') return leaveCall()
+    if (call.owner === 'unbound') return
+    const entries = await readInbox($, `${dir}/inbox`)
+    if (!entries.length) return
     // Blanked before submitting, so the hook can't hand the same words over again mid-turn.
     // voice-mcp removes the blank files.
     for (const e of entries) await $.fs.write(e.file, '')
     try {
-      await $.prompt.submit({ text: entries.map((e) => e.text).join('\n'), asUser: true })
+      const r = await $.prompt.submit({ text: entries.map((e) => e.text).join('\n'), asUser: true })
+      if (r.drop !== undefined) throw new Error(r.drop)
     } catch (err) {
       for (const e of entries) await $.fs.write(e.file, JSON.stringify({ text: e.text, at: await $.clock.now() }))
       deliveryBroken = true

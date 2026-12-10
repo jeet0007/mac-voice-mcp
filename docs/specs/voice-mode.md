@@ -72,7 +72,7 @@ The work listener leaves what the user said in `inbox/`, one file per message (`
 
 `takeInbox` drains the inbox oldest first and deletes what it takes. The server and every session's hook drain
 the same folder. Each entry is claimed by renaming it to `<name>.<pid>.taken` first. Only one rename wins, so
-no message is delivered twice. Entries older than `INBOX_MAX_AGE_MS` (15 minutes) are stale and dropped.
+the server and hooks never deliver a message twice. Entries older than `INBOX_MAX_AGE_MS` (15 minutes) are stale and dropped.
 
 Two readers hand the words to Claude.
 
@@ -80,6 +80,12 @@ Two readers hand the words to Claude.
   Claude tries to stop. It takes the inbox only if this session holds `listening.state` or is on the call.
 - The next voice turn, or a call's `say`, through `interjectionNote`. This catches words the hook has not
   delivered yet.
+
+Voice Buddy is a third reader, on a call only, while Claude is idle: it hands the words over as the user's next
+message (see [call mode](call-mode.md)). It hands over only when `call.json` names its own session, read again on
+every poll. A window the call has moved away from, or whose call ended, stops polling. While `call.json` names
+no session yet (the hook hasn't added it), it waits. It claims by blanking the file before submitting, which
+the rename claim can't see; the plan to remove that race is in the call-mode spec's open work.
 
 An entry with empty text means the user said only the name ("Claude?"). Both readers phrase it as "only your
 name: they want to talk".
@@ -94,7 +100,7 @@ name: they want to talk".
 | `PostToolUse(speak_and_listen)`, `listen: false` while this session listens | Clears voice mode, rewrites `listening.state` so the work listener keeps going. |
 | `PostToolUse(speak_and_listen)`, otherwise | Clears voice mode and this session's `listening.state`. |
 | `PostToolUseFailure(speak_and_listen)` | Clears both. The call failed (not set up, mic blocked, busy). |
-| `PostToolUse(call)`, `start` succeeded | Clears both, and adds this session to `call.json` (write then rename). |
+| `PostToolUse(call)`, `start` succeeded | Clears both, and adds this session to `call.json` (write then rename). Only when `call.json` names no session or this one: a start that started nothing (cancelled by `call end`) still succeeds, and must not take over another window's call. |
 | `PostToolUse`, any other tool | Hands over the inbox as added context. |
 | `UserPromptSubmit` | Clears both. The user is back at the keyboard. |
 | `Stop` | Hands over the inbox first. Otherwise sends Claude back to `speak_and_listen` once per spoken answer. |

@@ -142,7 +142,8 @@ export function handle(input, { env = process.env, now = Date.now() } = {}) {
     case "PostToolUse": {
       if (isCallTool(input.tool_name)) {
         const started = readCall(dir);
-        if (input.tool_input?.action === "start" && input.tool_response?.isError !== true && started) {
+        // A start that started nothing (cancelled) still succeeds: never take over another session's call.
+        if (input.tool_input?.action === "start" && input.tool_response?.isError !== true && started && (!started.session || started.session === session)) {
           // The call replaces voice mode: no nudges back to speak_and_listen while it's on.
           clearState(dir, session);
           clearListening(dir, session);
