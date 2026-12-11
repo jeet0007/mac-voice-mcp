@@ -4,10 +4,8 @@ import * as delivery from './buddy-delivery.mjs'
 import type { CallOwner, DeliveryEvent } from './buddy-delivery.mjs'
 import * as paths from './voice-paths.mjs'
 import { IDLE_DELIVERY_NOTE } from './voice-texts.mjs'
+import { CALL, SPEAK } from './voice-tools.mjs'
 
-/** voice-mcp's tools, under any server scope: plugin, user or project. */
-const SPEAK = /(^|__)speak_and_listen$/
-const CALL = /(^|__)call$/
 /** How often the band refreshes and, on a call with Claude idle, the inbox is checked. */
 const TICK_MS = 150
 /** How long a spoken update (listen: false) may still be playing after its call returned. */
@@ -199,9 +197,17 @@ let shownSecond = -1 // the call duration on screen
 /** One beat: the band, and with `poll`, idle delivery. Both read call.json once. */
 async function tick($: EngineInterface, poll: boolean): Promise<void> {
   const check = poll && act({ type: 'poll' }).some((fx) => fx.type === 'check')
-  const dir = await voiceModeDir($)
-  const call = dir && calls.call !== 'off' ? await callHere($, dir) : null
+  let dir: string | undefined
+  let call: CallHere | null
+  try {
+    dir = await voiceModeDir($)
+    call = dir && calls.call !== 'off' ? await callHere($, dir) : null
+  } catch (err) {
+    if (check) act({ type: 'submit.settled', outcome: 'skipped' })
+    throw err
+  }
   if (check) deliverInbox($, dir ?? '', call?.owner ?? 'none').catch(() => {})
+  else if (call && calls.call === 'broken') act({ type: 'call.seen', owner: call.owner })
   const now = dir ? await currentMood($, dir, call) : null
   const second = callStartedAt === null ? -1 : Math.max(0, Math.floor(((await $.clock.now()) - callStartedAt) / 1000))
   if (now !== mood || second !== shownSecond) {

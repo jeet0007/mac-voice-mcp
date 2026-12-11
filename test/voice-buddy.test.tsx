@@ -246,7 +246,15 @@ function callEngine(on: Parameters<Parameters<typeof test>[1]>[1], entries: Reco
   const toasts: string[] = []
   // Holds the inbox listing open, as a slow disk would, so overlapping polls can be tested.
   const gate = { open: Promise.resolve(), wait: () => gate.open }
-  on('session.id', () => ({ value: 's1' }))
+  /** sessionIdFailures: how many session id reads throw next; callReads: how often call.json was read. */
+  const probe = { sessionIdFailures: 0, callReads: 0 }
+  on('session.id', () => {
+    if (probe.sessionIdFailures > 0) {
+      probe.sessionIdFailures--
+      throw new Error('session gone for a moment')
+    }
+    return { value: 's1' }
+  })
   on('tool.call', () => ({ result: {} }))
   on('prompt.edit', (_, e) => ({ text: e.text, cursor: e.cursor }))
   on('fs.exists', (_, e) => ({ value: e.path in files }))
@@ -257,6 +265,7 @@ function callEngine(on: Parameters<Parameters<typeof test>[1]>[1], entries: Reco
     return { value }
   })
   on('fs.read', (_, e) => {
+    if (e.path === `${DIR}/call.json`) probe.callReads++
     if (e.path in files) return { value: files[e.path]! }
     throw new Error('ENOENT')
   })
@@ -275,7 +284,7 @@ function callEngine(on: Parameters<Parameters<typeof test>[1]>[1], entries: Reco
   })
   on('turn.start', (_, e) => ({ turnId: e.turnId }))
   on('turn.complete', (_, e) => ({ text: e.answer }))
-  return { clock, files, submitted, toasts, gate }
+  return { clock, files, submitted, toasts, gate, probe }
 }
 
 test('call start tells Claude that Voice Buddy delivers what the user says while it is idle', async ($, on) => {
@@ -436,4 +445,25 @@ test('a submit Claude Code drops counts as failed: the words are put back and a 
   expect(submitted.length).toBe(1)
   expect(JSON.parse(files[`${INBOX}/1000-a.json`]!).text).toBe('use the other branch')
   expect(toasts).toEqual(["voice-buddy can't pass on what you say while Claude is idle (a turn is running); Claude hears it at its next tool call or listen"])
+})
+
+test('a poll whose session read fails gives the delivery slot back, so a later poll still delivers', async ($, on) => {
+  const { clock, submitted, probe } = callEngine(on, { '1000-a.json': 'still there?' })
+  await $.tool.call({ tool: CALL, action: 'start' } as never)
+  await clock.settle() // the start's own refresh, which doesn't poll
+  probe.sessionIdFailures = 1
+  await clock.advance(1000)
+  expect(submitted).toEqual([JSON.stringify({ text: 'still there?', origin: 'plugin', asUser: true })])
+})
+
+test('after a failed submit, a call that ends without the call tool stops the polling', async ($, on) => {
+  const { clock, files, submitted, probe } = callEngine(on, { '1000-a.json': 'use the other branch' }, () => ({ drop: 'a turn is running' }))
+  await $.tool.call({ tool: CALL, action: 'start' } as never)
+  await clock.advance(200)
+  expect(submitted.length).toBe(1)
+  delete files[`${DIR}/call.json`] // hung up from the call bubble
+  await clock.advance(1000)
+  const reads = probe.callReads
+  await clock.advance(1000)
+  expect(probe.callReads).toBe(reads)
 })

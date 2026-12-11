@@ -21,6 +21,7 @@ export function step(state, event) {
       // Taken before the shell's first await, so a poll that starts while this one waits on the disk skips.
       return { state: { ...state, delivering: true }, effects: [{ type: "check" }] };
     case "call.seen":
+      if (state.call === "broken" && (event.owner === "none" || event.owner === "other")) return none({ ...state, call: "off" });
       if (!state.delivering) return none(state);
       if (state.call === "off" || event.owner === "none" || event.owner === "other") return none({ ...released(state), call: "off" });
       if (event.owner === "unbound") return none({ ...released(state), call: "unbound" });

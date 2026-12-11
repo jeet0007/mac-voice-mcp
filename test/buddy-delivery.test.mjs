@@ -55,3 +55,9 @@ test("a call that ends mid-check hands nothing over, and a start mid-check keeps
     effects: [{ type: "restore" }, { type: "toast", text: TOAST }],
   });
 });
+
+test("after a failed submit, a call that ended or moved away turns delivery off", () => {
+  const broken = [START, POLL, seen("mine"), settled("threw", "x")];
+  for (const owner of ["none", "other"]) assert.deepEqual(run(...broken, seen(owner)), { state: { ...initial, call: "off" }, effects: [] }, owner);
+  assert.deepEqual(run(...broken, seen("mine")).state.call, "broken", "still this window's call: stays off until the next start");
+});
