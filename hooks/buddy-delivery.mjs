@@ -1,6 +1,9 @@
 // Voice Buddy on a call: reports Claude's turn to the server and runs the grants it hands this window.
 // A pure step function that hooks/register.tsx feeds events and whose effects it runs. See docs/specs/voice-buddy.md.
 
+/** How long a submit may take before its words go back to the server, marked may-repeat. */
+export const SUBMIT_TIMEOUT_MS = 30_000;
+
 export const initial = { call: "off", epoch: null, mainTurn: false, job: null, done: 0, outcome: null, seq: 0 };
 
 const none = (state) => ({ state, effects: [] });
@@ -28,12 +31,12 @@ export function step(state, event) {
     case "confirmed": {
       const job = state.job;
       if (!job) return none(state);
-      if (event.ok) return { state, effects: [{ type: "submit", text: job.text }] };
+      if (event.ok) return { state, effects: [{ type: "submit", n: job.n, text: job.text }] };
       return report({ ...state, job: null, done: job.n, outcome: "withdrawn" });
     }
     case "settled": {
       const job = state.job;
-      if (!job) return none(state);
+      if (job?.n !== event.n) return none(state);
       if (job.epoch !== state.epoch) return none({ ...state, job: null });
       const toast = event.outcome === "entered" ? [] : [{ type: "toast", text: `voice-buddy couldn't hand what you said to Claude (${event.reason})` }];
       const r = report({ ...state, job: null, done: job.n, outcome: event.outcome });
@@ -49,7 +52,11 @@ function seen(state, { at, call, grant, last }) {
   let r = { state, effects: [] };
   if (state.epoch !== call.epoch) {
     const prior = last?.epoch === call.epoch ? last : null;
-    r = report({ ...state, epoch: call.epoch, done: prior?.done ?? 0, outcome: prior?.outcome ?? null, seq: Math.max(state.seq, prior?.seq ?? 0) }, at);
+    // A grant it was taking before a reload: it may have been submitted, so never again; the server decides.
+    const lost = !state.job && prior?.taking != null && prior.taking > prior.done ? prior.taking : null;
+    const done = lost ?? prior?.done ?? 0;
+    const outcome = lost ? "unknown" : (prior?.outcome ?? null);
+    r = report({ ...state, epoch: call.epoch, done, outcome, seq: Math.max(state.seq, prior?.seq ?? 0) }, at);
   }
   const s = r.state;
   if (!grant || grant.epoch !== s.epoch || grant.n <= s.done || s.job) return r;

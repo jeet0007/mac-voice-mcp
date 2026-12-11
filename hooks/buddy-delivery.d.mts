@@ -9,7 +9,7 @@ export interface Report {
   done: number;
   outcome: Outcome | null;
 }
-export type Outcome = "entered" | "busy" | "dropped" | "threw" | "withdrawn";
+export type Outcome = "entered" | "busy" | "dropped" | "threw" | "withdrawn" | "unknown";
 
 /** What the server wrote to grant.json: words for this window's Claude. */
 export interface Grant {
@@ -36,15 +36,16 @@ export type DeliveryEvent =
   | { type: "turn.start" | "turn.complete"; agentId?: string }
   | { type: "seen"; at: number; call: { epoch: number; owner: "mine" | "other" | "unbound" } | null; grant: Grant | null; last: Report | null }
   | { type: "confirmed"; ok: boolean }
-  | { type: "settled"; outcome: "entered" }
-  | { type: "settled"; outcome: "dropped" | "threw"; reason: string };
+  | { type: "settled"; n: number; outcome: "entered" }
+  | { type: "settled"; n: number; outcome: "dropped" | "threw" | "unknown"; reason: string };
 
 export type DeliveryEffect =
   | { type: "watch" }
   | { type: "report"; report: Report }
   | { type: "confirm"; n: number }
-  | { type: "submit"; text: string }
+  | { type: "submit"; n: number; text: string }
   | { type: "toast"; text: string };
 
+export const SUBMIT_TIMEOUT_MS: number;
 export const initial: DeliveryState;
 export function step(state: DeliveryState, event: DeliveryEvent): { state: DeliveryState; effects: DeliveryEffect[] };

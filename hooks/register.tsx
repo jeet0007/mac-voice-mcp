@@ -175,13 +175,21 @@ async function perform($: EngineInterface, fx: DeliveryEffect): Promise<void> {
       await writes // the server sees "taking" before anything is submitted
       return run($, { type: 'confirmed', ok: await stillGranted($, fx.n).catch(() => false) })
     case 'submit': {
+      const n = fx.n
+      // Whichever settles first wins; delivery ignores the other, as the job is gone by then.
+      const timeout = new AbortController()
+      $.clock
+        .sleep(delivery.SUBMIT_TIMEOUT_MS, { signal: timeout.signal })
+        .then(() => run($, { type: 'settled', n, outcome: 'unknown', reason: `Claude Code didn't take it within ${delivery.SUBMIT_TIMEOUT_MS / 1000} s` }))
+        .catch(() => {})
       let settled: DeliveryEvent
       try {
         const r = await $.prompt.submit({ text: fx.text, asUser: true })
-        settled = r.drop === undefined ? { type: 'settled', outcome: 'entered' } : { type: 'settled', outcome: 'dropped', reason: r.drop }
+        settled = r.drop === undefined ? { type: 'settled', n, outcome: 'entered' } : { type: 'settled', n, outcome: 'dropped', reason: r.drop }
       } catch (err) {
-        settled = { type: 'settled', outcome: 'threw', reason: err instanceof Error ? err.message : String(err) }
+        settled = { type: 'settled', n, outcome: 'threw', reason: err instanceof Error ? err.message : String(err) }
       }
+      timeout.abort()
       return run($, settled)
     }
     case 'toast':

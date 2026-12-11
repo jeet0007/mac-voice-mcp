@@ -1,7 +1,7 @@
 // Who gets the user's words on a call, and when Voice Buddy may hand them to idle Claude: the pure broker.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { GRANT_TIMEOUT_MS, initial, step } from "../dist/mail/broker.js";
+import { GRANT_TIMEOUT_MS, TAKE_TIMEOUT_MS, initial, step } from "../dist/mail/broker.js";
 
 const EPOCH = 1_000;
 
@@ -35,7 +35,7 @@ test("with Voice Buddy idle in the holding window, new words are granted at once
     { type: "address", to: "s1" },
     { type: "grant", n: 1, to: "s1" },
   ]);
-  assert.deepEqual(r.state.grant, { n: 1, to: "s1", at: 20, taken: false, withdrawn: null });
+  assert.deepEqual(r.state.grant, { n: 1, to: "s1", at: 20, taken: null, withdrawn: null });
 });
 
 test("no Voice Buddy report, a busy turn, or another call's report: words wait in the mailbox for the hook or listen", () => {
@@ -85,10 +85,10 @@ test("a dropped submit is retried once; a second drop says so out loud and leave
   assert.deepEqual(run(IDLE_S1, posted(20), drop1, polled(60, "s1", report(3, { done: 2, outcome: "dropped" })), polled(80, "s1", report(4), true), posted(90)).last, [{ type: "address", to: "s1" }], "no more grants on this call");
 });
 
-test("a grant Voice Buddy reported taking is never requeued, however long it takes", () => {
+test("a grant Voice Buddy reported taking is never withdrawn on the grant timeout", () => {
   const r = run(IDLE_S1, posted(20), polled(40, "s1", report(2, { taking: 1 })), polled(20 + 3 * GRANT_TIMEOUT_MS, "s1", report(2, { taking: 1 })));
   assert.deepEqual(r.last, []);
-  assert.equal(r.state.grant.taken, true);
+  assert.equal(r.state.grant.taken, 40);
   assert.deepEqual(run(IDLE_S1, posted(20), polled(40, "s1", report(2, { taking: 1 })), polled(50, "s1", report(3, { done: 1, outcome: "entered" }))).last, [{ type: "settle", n: 1, to: "s1" }]);
 });
 
@@ -129,4 +129,27 @@ test("call.json naming another window: an untaken grant is requeued with the not
   const taken = run(IDLE_S1, posted(20), polled(30, "s1", report(2, { taking: 1 })), polled(40, "s2"));
   assert.deepEqual(taken.last, [{ type: "settle", n: 1, to: "s1" }, { type: "address", to: "s2" }], "the first window's Voice Buddy has it");
   assert.deepEqual(run(IDLE_S1, polled(40, null), posted(50)).last, [], "no holder: words stay with the server");
+});
+
+test("a taken grant whose job Voice Buddy lost (a fresh report neither taking nor done with it) is requeued with the note", () => {
+  const lost = run(IDLE_S1, posted(20), polled(40, "s1", report(2, { taking: 1 })), polled(60, "s1", report(3)));
+  assert.deepEqual(lost.last, [{ type: "requeue", n: 1, to: "s1", suspect: true }, { type: "address", to: "s1" }, { type: "grant", n: 2, to: "s1" }]);
+  const unknown = run(IDLE_S1, posted(20), polled(40, "s1", report(2, { taking: 1 })), polled(60, "s1", report(3, { done: 1, outcome: "unknown", turn: "busy" })));
+  assert.deepEqual(unknown.last, [{ type: "requeue", n: 1, to: "s1", suspect: true }, { type: "address", to: "s1" }]);
+  assert.equal(unknown.state.drops, 0, "not a drop: no retry, no announcement");
+});
+
+test("a taken grant nobody settles within TAKE_TIMEOUT_MS is requeued with the note", () => {
+  const taking = polled(40, "s1", report(2, { taking: 1 }));
+  assert.deepEqual(run(IDLE_S1, posted(20), taking, polled(39 + TAKE_TIMEOUT_MS, "s1", report(2, { taking: 1 }))).last, []);
+  const r = run(IDLE_S1, posted(20), taking, polled(40 + TAKE_TIMEOUT_MS, "s1", report(2, { taking: 1 })));
+  assert.deepEqual(r.last, [{ type: "requeue", n: 1, to: "s1", suspect: true }, { type: "address", to: "s1" }]);
+  assert.equal(r.state.courier, "unknown", "no new grant until Voice Buddy reports again");
+});
+
+test("after the call moves away and back, the window's report from before the move is not fresh", () => {
+  const back = run(polled(10, "s1", report(5)), polled(20, "s2"), polled(30, "s1", report(5)), posted(40));
+  assert.deepEqual(back.last, [{ type: "address", to: "s1" }], "no grant on the old idle report");
+  assert.equal(back.state.courier, "unknown");
+  assert.deepEqual(run(polled(10, "s1", report(5)), polled(20, "s2"), polled(30, "s1", report(5)), polled(40, "s1", report(6), true)).last, [{ type: "grant", n: 1, to: "s1" }]);
 });

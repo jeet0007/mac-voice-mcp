@@ -10,7 +10,7 @@ import type { MailEffect, MailEvent, MailState, Outcome, Report } from "./types.
 export type Entry = files.InboxEntry;
 
 export const MAX_CHARS = 1000;
-const OUTCOMES: readonly Outcome[] = ["entered", "busy", "dropped", "threw", "withdrawn"];
+const OUTCOMES: readonly Outcome[] = ["entered", "busy", "dropped", "threw", "withdrawn", "unknown"];
 
 // Words no window is named for yet: this server's own say, listen and speak_and_listen take them.
 let held: Entry[] = [];
@@ -120,6 +120,7 @@ export class CallMail {
     switch (effect.type) {
       case "address":
         if (held.length) deliver(effect.to, held.splice(0));
+        else privateDir(files.mailbox(dir, effect.to)); // buddy.json's folder, before any words
         return;
       case "grant": {
         this.granted = files.takeMailbox(dir, effect.to, at);
@@ -140,7 +141,7 @@ export class CallMail {
         this.granted = [];
         return;
       case "requeue": {
-        const back = this.granted.splice(0).map((e) => (effect.suspect ? { ...e, text: MAY_REPEAT_NOTE + e.text } : e));
+        const back = this.granted.splice(0).map((e) => (effect.suspect && !e.text.startsWith(MAY_REPEAT_NOTE) ? { ...e, text: MAY_REPEAT_NOTE + e.text } : e));
         held.unshift(...back);
         rmSync(files.grantFile(dir, effect.to), { force: true });
         return;

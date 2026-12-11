@@ -1,5 +1,5 @@
 // The voice-mode files the server and the hook read and write, with Node. Names: ./voice-paths.mjs. See docs/specs/voice-mode.md.
-import { readdirSync, readFileSync, renameSync, rmSync } from "node:fs";
+import { readdirSync, readFileSync, renameSync, rmSync, statSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import * as paths from "./voice-paths.mjs";
@@ -36,10 +36,18 @@ export function takeMailbox(dir, session, now = Date.now()) {
   const inbox = paths.mailInbox(dir, session);
   let names;
   try {
-    names = readdirSync(inbox).filter((n) => n.endsWith(".json")).sort();
+    names = readdirSync(inbox).sort();
   } catch {
     return [];
   }
+  // A claim its taker died holding: dropped once stale, like any entry that old.
+  for (const name of names.filter((n) => n.endsWith(".taken"))) {
+    const file = path.join(inbox, name);
+    try {
+      if (now - statSync(file).mtimeMs >= INBOX_MAX_AGE_MS) rmSync(file, { force: true });
+    } catch {}
+  }
+  names = names.filter((n) => n.endsWith(".json"));
   const out = [];
   for (const name of names) {
     const file = path.join(inbox, name);

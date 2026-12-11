@@ -416,6 +416,31 @@ test('after a reload, a grant this window already finished is not submitted agai
   expect(submitted).toEqual([])
 })
 
+test('after a reload mid-take, the grant it was taking is reported unknown and never submitted again', async ($, on) => {
+  const { clock, files, submitted, reports } = callEngine(on)
+  on('session.start', (_, e) => ({ cwd: e.cwd }))
+  files[GRANT] = grant(1, 'maybe already sent')
+  files[BUDDY] = JSON.stringify(report(EPOCH + 5000, { taking: 1 }))
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true } as never)
+  await clock.advance(600)
+  expect(submitted).toEqual([])
+  expect(reports()).toEqual([report(EPOCH + 5001, { done: 1, outcome: 'unknown' })])
+})
+
+test('a submit that never resolves is reported unknown after 30 s, so the server can give the words back', async ($, on) => {
+  const { clock, files, submitted, toasts, reports } = callEngine(on, () => new Promise(() => {}))
+  await $.tool.call({ tool: CALL, action: 'start' } as never)
+  files[GRANT] = grant(1, 'use the other branch')
+  await clock.advance(200)
+  expect(submitted.length).toBe(1)
+  expect(reports().at(-1)).toEqual(report(EPOCH + 151, { taking: 1 }))
+  await clock.advance(30_000)
+  expect(reports().at(-1)).toEqual(report(EPOCH + 152, { done: 1, outcome: 'unknown' }))
+  expect(toasts).toEqual(["voice-buddy couldn't hand what you said to Claude (Claude Code didn't take it within 30 s)"])
+  await clock.advance(600)
+  expect(submitted.length).toBe(1)
+})
+
 test('once the call has ended, nothing is handed over', async ($, on) => {
   const { clock, files, submitted } = callEngine(on)
   await $.tool.call({ tool: CALL, action: 'start' } as never)

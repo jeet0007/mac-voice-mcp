@@ -2,7 +2,7 @@
 
 // Privacy: the shell holds the words; no field here carries them.
 export type Turn = "idle" | "busy";
-export type Outcome = "entered" | "busy" | "dropped" | "threw" | "withdrawn";
+export type Outcome = "entered" | "busy" | "dropped" | "threw" | "withdrawn" | "unknown";
 export type Courier = "unknown" | Turn | "broken";
 
 /** What Voice Buddy last wrote to its window's buddy.json. */
@@ -19,7 +19,8 @@ export interface Grant {
   readonly n: number;
   readonly to: string;
   readonly at: number;
-  readonly taken: boolean;
+  /** When Voice Buddy first reported taking it. */
+  readonly taken: number | null;
   readonly withdrawn: { readonly at: number; readonly seq: number } | null;
 }
 

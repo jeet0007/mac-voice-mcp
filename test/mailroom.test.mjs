@@ -1,7 +1,7 @@
 // A call's words on disk: the server's mailroom, the hook's claim and Voice Buddy's report files, interleaved.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, statSync, utimesSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 
@@ -9,7 +9,8 @@ process.env.VOICE_MCP_CACHE_DIR = mkdtempSync(path.join(os.tmpdir(), "voice-mail
 const DIR = path.join(process.env.VOICE_MCP_CACHE_DIR, "voice-mode");
 const { CallMail, post } = await import("../dist/mail/mailroom.js");
 const { MAY_REPEAT_NOTE } = await import("../dist/texts.js");
-const { buddyFile, grantFile, mailInbox } = await import("../hooks/voice-files.mjs");
+const { TAKE_TIMEOUT_MS } = await import("../dist/mail/broker.js");
+const { buddyFile, grantFile, INBOX_MAX_AGE_MS, mailbox, mailInbox, takeMailbox } = await import("../hooks/voice-files.mjs");
 const { takeInterjections } = await import("../hooks/voice-mode-lib.mjs");
 
 const T = Date.now();
@@ -221,4 +222,75 @@ test("the call's end discards what wasn't handed over, as before mailboxes", () 
   mail.post("never mind", T + 10);
   mail.close();
   assert.deepEqual(boxed(s1), []);
+});
+
+test("the holder's session folder is made private the moment the server knows it, before any words", () => {
+  const s1 = win("s");
+  const { mail } = call();
+  mail.poll(s1, T);
+  assert.equal(statSync(mailbox(DIR, s1)).mode & 0o777, 0o700, "Voice Buddy's first buddy.json has a folder to land in");
+  mail.close();
+});
+
+test("Voice Buddy reloaded mid-take: its report of the lost job puts the words back once, with the note", () => {
+  const s1 = win("s");
+  const { mail } = call();
+  buddy(s1, 1);
+  mail.poll(s1, T);
+  mail.post("use main", T + 10);
+  buddy(s1, 2, { taking: 1 });
+  mail.poll(s1, T + 250);
+  buddy(s1, 3, { done: 1, outcome: "unknown", turn: "busy" }); // the reloaded mod never submits it again
+  mail.poll(s1, T + 500);
+  assert.equal(grantOf(s1), null);
+  assert.deepEqual(takeInterjections(DIR, s1), [`${MAY_REPEAT_NOTE}use main`]);
+  assert.deepEqual(takeInterjections(DIR, s1), [], "once");
+  assert.equal(mail.waiting, false);
+  mail.close();
+});
+
+test("a lost job re-granted and lost again carries the note once", () => {
+  const s1 = win("s");
+  const { mail } = call();
+  buddy(s1, 1);
+  mail.poll(s1, T);
+  mail.post("use main", T + 10);
+  buddy(s1, 2, { taking: 1 });
+  mail.poll(s1, T + 250);
+  buddy(s1, 3);
+  mail.poll(s1, T + 500);
+  assert.deepEqual(grantOf(s1)?.text, `${MAY_REPEAT_NOTE}use main`, "granted again, marked");
+  mail.poll(s1, T + 5500);
+  mail.poll(s1, T + 10_500);
+  assert.deepEqual(boxed(s1), [`${MAY_REPEAT_NOTE}use main`]);
+  mail.close();
+});
+
+test("a submit that never settles gives the words back with the note after TAKE_TIMEOUT_MS", () => {
+  const s1 = win("s");
+  const { mail } = call();
+  buddy(s1, 1);
+  mail.poll(s1, T);
+  mail.post("use main", T + 10);
+  buddy(s1, 2, { taking: 1 });
+  mail.poll(s1, T + 250);
+  mail.poll(s1, T + 250 + TAKE_TIMEOUT_MS);
+  assert.equal(grantOf(s1), null);
+  assert.deepEqual(takeInterjections(DIR, s1), [`${MAY_REPEAT_NOTE}use main`]);
+  assert.equal(mail.waiting, false);
+  mail.close();
+});
+
+test("a claim left behind by a taker that died is swept once it is older than the age limit", () => {
+  const s1 = win("s");
+  const inbox = mailInbox(DIR, s1);
+  mkdirSync(inbox, { recursive: true });
+  const old = path.join(inbox, "1-aaaaaa.json.99999.taken");
+  const fresh = path.join(inbox, "2-bbbbbb.json.99999.taken");
+  writeFileSync(old, JSON.stringify({ text: "said long ago", at: 1 }));
+  writeFileSync(fresh, JSON.stringify({ text: "being taken now", at: T }));
+  const past = (T - INBOX_MAX_AGE_MS - 1000) / 1000;
+  utimesSync(old, past, past);
+  assert.deepEqual(takeMailbox(DIR, s1, T), []);
+  assert.deepEqual(readdirSync(inbox), ["2-bbbbbb.json.99999.taken"], "the stale claim is gone; a live taker's is left");
 });
