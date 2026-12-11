@@ -19,6 +19,10 @@ running the old copy beside the new one. Its description tells them to uninstall
 
 These facts decide the layout. Each was checked on Claude Code 2.1.345.
 
+- **Mods need Claude Code 2.1.287, or 2.1.286 in Desktop.** The mods overview gives these as the first
+  versions with mods. Whether an older Claude Code ignores or rejects the `modules` key in `hooks.json` is not
+  documented: neither the mods pages nor the hooks pages say what an older version does with an unknown key.
+
 - **One `hooks.json` holds both.** The mods reference says `hooks/hooks.json` "can also hold settings hooks
   under `hooks`". `claude plugin validate .` passes on the merged plugin and lists the mod's hooks and the
   settings hooks.
