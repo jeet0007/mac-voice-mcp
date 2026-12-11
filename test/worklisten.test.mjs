@@ -8,7 +8,7 @@ import path from "node:path";
 process.env.VOICE_MCP_CACHE_DIR = mkdtempSync(path.join(os.tmpdir(), "voice-work-"));
 const { parseInterjection, interjectionNote } = await import("../dist/worklisten.js");
 const { addToInbox, takeInbox, inboxDir, INBOX_MAX_CHARS } = await import("../dist/state/voice-mode.js");
-const { takeInterjections, interjectionReason } = await import("../hooks/voice-mode-lib.mjs");
+const { takeInterjections, interjectionReason, STOP_REASON } = await import("../hooks/voice-mode-lib.mjs");
 
 test("only speech that starts with Claude's name is for Claude", () => {
   assert.equal(parseInterjection("Claude, use the other branch."), "use the other branch.");
@@ -40,6 +40,27 @@ test("the hook only hands interjections to the session that is listening", () =>
   addToInbox("use the other branch");
   assert.deepEqual(takeInterjections(dir, "s1"), [], "no session is marked as listening");
   assert.match(interjectionReason(["use main"]), /While you were working, the user said by voice: "use main"/);
+});
+
+test("what the model reads about words said while it worked, word for word", () => {
+  assert.equal(
+    interjectionReason(["use main", ""]),
+    'While you were working, the user said by voice: "use main", then (only your name: they want to talk). ' +
+      "Take it into account now: adjust what you're doing if it changes the plan. " +
+      "Briefly acknowledge it by voice at your next natural pause (speak_and_listen), not in a separate turn right away unless they asked a question.",
+  );
+  assert.match(interjectionReason(["stop"], { call: true }), /at your next natural pause \(say\), not/);
+  assert.equal(
+    interjectionNote([{ text: "use main", at: 1 }]),
+    'voice-mcp note: while you were working, the user said by voice: "use main". Take it into account in this reply.',
+  );
+  assert.equal(
+    STOP_REASON,
+    "You're in a voice conversation with the user, and they may be away from the screen. " +
+      "Reply by calling speak_and_listen, not with a text-only message. " +
+      "If the conversation is over (the user said stop, or you're done), say a short goodbye with " +
+      "speak_and_listen and listen: false. That ends voice mode.",
+  );
 });
 
 test("the inbox is private to this account, and a runaway transcript is cut short", () => {

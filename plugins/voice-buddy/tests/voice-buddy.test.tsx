@@ -37,7 +37,63 @@ test('a keystroke during a voice turn tells voice-mcp to stop, once', async ($, 
   await $.tool.call({ tool: SPEAK, text_to_speak: 'Shall I start?' } as never)
   expect(writes.length).toBe(1)
   expect(writes[0]?.path).toBe(STOP)
-  expect(JSON.parse(writes[0]?.text ?? '{}').at).toBe(1_000_000)
+  expect(JSON.parse(writes[0]?.text ?? '{}')).toEqual({ at: 1_000_000, session: 's1' })
+})
+
+test('the stop file is found the way voice-mcp finds its cache, under any tool scope', async ($, on) => {
+  let env: Record<string, string> = {}
+  const writes: string[] = []
+  const clock = mock.clock(on, { now: 1_000_000 })
+  on('env.get', (_, e) => ({ value: env[e.name] }))
+  on('session.id', () => ({ value: 's1' }))
+  on('fs.write', (_, e) => {
+    writes.push(e.path)
+    return { value: undefined }
+  })
+  on('fs.read', () => {
+    throw new Error('ENOENT')
+  })
+  on('prompt.edit', (_, e) => ({ text: e.text, cursor: e.cursor }))
+  on('tool.call', async () => {
+    await $.prompt.edit(key('h'))
+    await clock.settle()
+    return { result: {} }
+  })
+  for (const e of [
+    { VOICE_MCP_CACHE_DIR: '/c', XDG_CACHE_HOME: '/x', HOME: '/home/me' },
+    { XDG_CACHE_HOME: '/x', HOME: '/home/me' },
+    { HOME: '/home/me' },
+  ]) {
+    env = e
+    await $.tool.call({ tool: 'mcp__voice-mcp__speak_and_listen', text_to_speak: 'Hi' } as never)
+  }
+  expect(writes).toEqual(['/c/voice-mode/stop', '/x/mac-voice-mcp/voice-mode/stop', STOP])
+})
+
+test('if the stop file cannot be written, a toast says so once, and typing carries on', async ($, on) => {
+  mock.env(on, { HOME: '/home/me' })
+  const clock = mock.clock(on, { now: 1_000_000 })
+  const toasts: string[] = []
+  on('session.id', () => ({ value: 's1' }))
+  on('fs.read', () => {
+    throw new Error('ENOENT')
+  })
+  on('fs.write', () => ({ deny: 'disk full' }))
+  on('ui.toast', (_, e) => {
+    toasts.push(e.text)
+    return { value: undefined }
+  })
+  on('prompt.edit', (_, e) => ({ text: e.text, cursor: e.cursor }))
+  on('tool.call', async () => {
+    await $.prompt.edit(key('h'))
+    await clock.settle()
+    await $.prompt.edit(key('e'))
+    await clock.settle()
+    return { result: {} }
+  })
+  await $.tool.call({ tool: SPEAK, text_to_speak: 'Hi' } as never)
+  expect(toasts.length).toBe(1)
+  expect(toasts[0]).toMatch(/^voice-buddy couldn't stop the voice: .*disk full$/)
 })
 
 test('typing with no voice turn going on writes nothing, and neither does moving the cursor', async ($, on) => {
@@ -107,6 +163,36 @@ test('during a voice turn the buddy shows what it is doing, on every surface', a
       expect(await ui.find({ type: 'Text', text: /type to interrupt/ })).toBeDefined()
       await ui.unmount()
     }
+    return { result: {} }
+  })
+  await $.tool.call({ tool: SPEAK, text_to_speak: 'Shall I start?' } as never)
+})
+
+test('transcribing and waiting show their label with no typing hint; a survey keeps the band', async ($, on) => {
+  let phase = 'transcribing'
+  mock.env(on, { HOME: '/home/me' })
+  const clock = mock.clock(on, { now: 1_000_000 })
+  on('session.id', () => ({ value: 's1' }))
+  on('fs.read', (_, e) => {
+    if (e.path === PHASE) return { value: JSON.stringify({ phase, at: 1 }) }
+    throw new Error('ENOENT')
+  })
+  on('ui.render', ($$, e) => {
+    const { Text } = $$.ui.resolve(e)
+    return <Text>engine</Text>
+  })
+  on('tool.call', async () => {
+    for (const [p, label] of [['transcribing', 'Got it, transcribing'], ['waiting', 'Waiting for another voice session']]) {
+      phase = p!
+      await clock.advance(300)
+      const ui = await $.ui.mount({ ...BAND, surface: 'terminal' })
+      expect(await ui.find({ type: 'Text', text: label! })).toBeDefined()
+      expect(await ui.find({ type: 'Text', text: /type to interrupt/ })).toBeUndefined()
+      await ui.unmount()
+    }
+    const survey = await $.ui.mount({ ...BAND, surface: 'terminal', props: { ...BAND.props, hasSurvey: true } })
+    expect((await survey.find({ type: 'Text' }))?.text).toBe('engine')
+    await survey.unmount()
     return { result: {} }
   })
   await $.tool.call({ tool: SPEAK, text_to_speak: 'Shall I start?' } as never)
@@ -192,7 +278,10 @@ function callEngine(on: Parameters<Parameters<typeof test>[1]>[1], entries: Reco
 test('call start tells Claude that Voice Buddy delivers what the user says while it is idle', async ($, on) => {
   callEngine(on, {})
   const r = await $.tool.call({ tool: CALL, action: 'start' } as never)
-  expect(r.context?.join(' ')).toMatch(/whatever the user says on the call while you are idle is handed to you as a new message/)
+  expect(r.context).toEqual([
+    'Voice Buddy is on in this window: whatever the user says on the call while you are idle is handed to you ' +
+      'as a new message from them. So end your turns normally and do not call listen to wait for them.',
+  ])
   const again = await $.tool.call({ tool: CALL, action: 'end' } as never)
   expect(again.context).toBeUndefined()
 })
