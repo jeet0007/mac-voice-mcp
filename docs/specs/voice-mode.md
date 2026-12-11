@@ -26,7 +26,7 @@ test checks its copy of the lookup.
 |---|---|---|---|
 | `listening.state` | hook | server | `{"session", "at"}`. This session is in voice mode, marked at `at` ms. |
 | `stop` | Voice Buddy | server | `{"at", "session"}`. The user started typing at `at` ms. |
-| `sessions/<session>/` | server, Voice Buddy | server, hook, Voice Buddy | One window's mailbox: what the user said to it, and Voice Buddy's grants. See [mailboxes.md](mailboxes.md). |
+| `sessions/<session>/` | server | server, hook, Voice Buddy | One window's mailbox: what the user said to it. See [mailboxes.md](mailboxes.md). |
 | `phase.json` | server | Voice Buddy, call bubble | `{"phase", "at"}`. What the voice turn is doing now. |
 | `call.json` | server, hook | server, hook, Voice Buddy, call bubble | Who is on a call, and which session it belongs to. |
 | `mute` | call bubble | server | Present while the call is muted. The mic hears nothing. |
@@ -74,8 +74,8 @@ Two readers hand the words to Claude.
 - The next voice turn, or a call's `say`, through `interjectionNote`. This catches words the hook has not
   delivered yet.
 
-On a call, Voice Buddy hands words to idle Claude through grants the server writes for it. It never takes
-entries itself (see [voice-buddy.md](voice-buddy.md)).
+On a call, Voice Buddy hands words to idle Claude: it claims entries from the same mailbox by rename while
+Claude's main turn is not running (see [voice-buddy.md](voice-buddy.md)).
 
 An entry with empty text means the user said only the name ("Claude?"). Both readers phrase it as "only your
 name: they want to talk".
