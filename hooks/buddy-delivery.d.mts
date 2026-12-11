@@ -49,3 +49,16 @@ export type DeliveryEffect =
 export const SUBMIT_TIMEOUT_MS: number;
 export const initial: DeliveryState;
 export function step(state: DeliveryState, event: DeliveryEvent): { state: DeliveryState; effects: DeliveryEffect[] };
+
+type Fields = Readonly<Record<string, readonly string[]>>;
+export const EVENT_STRINGS: { readonly [T in DeliveryEvent["type"]]: Fields };
+export const EFFECT_STRINGS: { readonly [T in DeliveryEffect["type"]]: Fields };
+export const TRACE_FIELDS: readonly string[];
+export const TRACE_RING: number;
+type Traced = Readonly<Record<string, string | number | boolean | null>>;
+/** One step as the flight recorder may see it: enums and numbers only. */
+export interface TracedStep {
+  readonly event: Traced;
+  readonly effects: readonly Traced[];
+}
+export function trace(event: DeliveryEvent, effects: readonly DeliveryEffect[]): TracedStep;

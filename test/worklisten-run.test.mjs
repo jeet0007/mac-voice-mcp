@@ -43,10 +43,10 @@ test("what the work listener hears goes to the warm server from memory, with no 
     assert.deepEqual(temps(), before, "no temp WAV (or temp directory) was written");
     assert.ok(!/whisper-cli/.test(readFileSync(log, "utf8")));
     const waitFor = Date.now() + 3000;
-    let entries = take(); // listening.state names no session: the words stay with this server
+    let entries = take("listen"); // listening.state names no session: the words stay with this server
     while (!entries.length && Date.now() < waitFor) {
       await new Promise((r) => setTimeout(r, 50));
-      entries = take();
+      entries = take("listen");
     }
     assert.deepEqual(entries.map((e) => e.text), ["use the other branch."]);
   } finally {

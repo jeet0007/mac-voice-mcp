@@ -119,7 +119,7 @@ export async function speakAndListen(textToSpeak: string, opts: SpeakOptions = {
   };
   const wasListening = workListener.running;
   await workListener.stop();
-  const waiting = interjectionNote(take());
+  const waiting = interjectionNote(take("speak_and_listen"));
   const listen = opts.listen !== false;
   const requested = opts.listenSeconds ?? DEFAULT_LISTEN_SECONDS;
   const seconds = Math.min(MAX_LISTEN_SECONDS, Math.max(1, Number.isFinite(requested) ? requested : DEFAULT_LISTEN_SECONDS));

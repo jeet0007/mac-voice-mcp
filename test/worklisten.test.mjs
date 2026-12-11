@@ -31,8 +31,8 @@ test("a window's mailbox hands over what was said to it, oldest first, once; sta
   post("use the other branch", "s1", now - 2000);
   post("and skip the slow tests", "s1", now - 1000);
   post("something from long ago", "s1", now - 60 * 60_000);
-  assert.deepEqual(take("s1", now).map((e) => e.text), ["use the other branch", "and skip the slow tests"]);
-  assert.deepEqual(take("s1", now), [], "taken once");
+  assert.deepEqual(take("listen", "s1", now).map((e) => e.text), ["use the other branch", "and skip the slow tests"]);
+  assert.deepEqual(take("listen", "s1", now), [], "taken once");
   assert.match(interjectionNote([{ text: "use main", at: now }, { text: "", at: now }]), /the user said by voice: "use main", then \(only your name/);
   assert.equal(interjectionNote([]), null);
 });
@@ -43,7 +43,7 @@ test("words for no window named yet stay with this server: its own take gets the
   post("in the mailbox", "s1", now - 1000);
   assert.deepEqual(takeInterjections(DIR, "s1"), ["in the mailbox"]);
   post("in the mailbox", "s1", now - 1000);
-  assert.deepEqual(take("s1", now).map((e) => e.text), ["in the mailbox", "held here"]);
+  assert.deepEqual(take("listen", "s1", now).map((e) => e.text), ["in the mailbox", "held here"]);
 });
 
 test("the hook takes only its own session's mailbox", () => {
@@ -82,7 +82,7 @@ test("a mailbox is private to this account, and a runaway transcript is cut shor
   assert.equal(statSync(mailInbox(DIR, "s3")).mode & 0o777, 0o700);
   const [name] = readdirSync(mailInbox(DIR, "s3"));
   assert.equal(statSync(path.join(mailInbox(DIR, "s3"), name)).mode & 0o777, 0o600);
-  const [entry] = take("s3");
+  const [entry] = take("listen", "s3");
   assert.equal(entry.text, `${"x".repeat(MAX_CHARS)}…`);
 });
 

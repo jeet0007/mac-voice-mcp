@@ -48,3 +48,39 @@ export type MailEffect =
   | { readonly type: "settle"; readonly n: number; readonly to: string }
   | { readonly type: "requeue"; readonly n: number; readonly to: string; readonly suspect: boolean }
   | { readonly type: "announce" };
+
+/** Who took a batch of words in this server. The hook and a grant are the other takers. */
+export const TAKERS = ["say", "listen", "speak_and_listen"] as const;
+export type Taker = (typeof TAKERS)[number];
+
+// Claude Code's session ids are UUIDs: a pattern no transcript can match.
+export const SESSION_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+// Keyed records, so leaving a value out of the allowlist fails to compile.
+const TURNS = Object.keys({ idle: 1, busy: 1 } satisfies Record<Turn, 1>) as Turn[];
+const OUTCOMES = Object.keys({ entered: 1, busy: 1, dropped: 1, threw: 1, withdrawn: 1, unknown: 1 } satisfies Record<Outcome, 1>) as Outcome[];
+
+// A free string field needs a pattern, an enum field its values, a nested object its own table.
+type Strings<V> = {
+  readonly [K in keyof V as K extends "type" ? never : NonNullable<V[K]> extends string | object ? K : never]-?: NonNullable<V[K]> extends string
+    ? string extends NonNullable<V[K]>
+      ? RegExp
+      : readonly NonNullable<V[K]>[]
+    : Strings<NonNullable<V[K]>>;
+};
+type StringTable<U extends { type: string }> = { readonly [T in U["type"]]: Strings<Extract<U, { type: T }>> };
+
+// The flight recorder's allowlist is built from these tables.
+export const MAIL_EVENT_STRINGS = {
+  posted: {},
+  polled: { holder: SESSION_ID, report: { turn: TURNS, outcome: OUTCOMES } },
+  granted: {},
+} as const satisfies StringTable<MailEvent>;
+
+export const MAIL_EFFECT_STRINGS = {
+  address: { to: SESSION_ID },
+  grant: { to: SESSION_ID },
+  withdraw: { to: SESSION_ID },
+  settle: { to: SESSION_ID },
+  requeue: { to: SESSION_ID },
+  announce: {},
+} as const satisfies StringTable<MailEffect>;

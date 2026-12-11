@@ -65,3 +65,47 @@ function seen(state, { at, call, grant, last }) {
     : report({ ...s, job: { n: grant.n, text: grant.text, epoch: s.epoch } }, 0, [{ type: "confirm", n: grant.n }]);
   return { state: after.state, effects: [...r.effects, ...after.effects] };
 }
+
+// --- With the flight recorder on: each step as numbers and enums, for the server's log ---
+
+const OUTCOMES = ["entered", "busy", "dropped", "threw", "withdrawn", "unknown"];
+
+/** The strings a traced step may carry. The server's allowlist is built from these tables. */
+export const EVENT_STRINGS = {
+  "call.start": {},
+  "call.end": {},
+  "turn.start": {},
+  "turn.complete": {},
+  seen: { owner: ["mine", "other", "unbound"] },
+  confirmed: {},
+  settled: { outcome: ["entered", "dropped", "threw", "unknown"] },
+};
+export const EFFECT_STRINGS = {
+  watch: {},
+  report: { turn: ["idle", "busy"], outcome: OUTCOMES },
+  confirm: {},
+  submit: {},
+  toast: {},
+};
+/** Every field a traced step may carry; the server reads no other. */
+export const TRACE_FIELDS = ["type", "subagent", "owner", "epoch", "grant", "ok", "outcome", "n", "seq", "turn", "taking", "done"];
+/** How many traced steps buddy.json keeps. */
+export const TRACE_RING = 20;
+
+const defined = (o) => Object.fromEntries(Object.entries(o).filter(([, v]) => v !== undefined));
+
+/** One step without the user's words: no grant text, no submit text, no toast, no failure reason. */
+export function trace(event, effects) {
+  return {
+    event: defined({
+      type: event.type,
+      subagent: event.type === "turn.start" || event.type === "turn.complete" ? Boolean(event.agentId) : undefined,
+      owner: event.call?.owner,
+      epoch: event.call?.epoch,
+      grant: event.grant?.n,
+      ok: event.ok,
+      outcome: event.outcome,
+    }),
+    effects: effects.map((fx) => defined({ type: fx.type, n: fx.n, ...(fx.report && { seq: fx.report.seq, turn: fx.report.turn, taking: fx.report.taking, done: fx.report.done, outcome: fx.report.outcome }) })),
+  };
+}
