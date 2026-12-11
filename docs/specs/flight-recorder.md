@@ -86,11 +86,11 @@ Every line: `t` (ms since epoch), `ev`, `pid`, and `turn` (a per-process counter
 | `audio.fallback` | the native audio worker couldn't start, so the call uses the recorder | `ms` |
 | `audio.lost` | the native audio worker ended mid-call (a device changed, the mic stalled, or it died) | `routeChanged` |
 | `flag` | user flagged a moment | `id`, `hasNote` |
-| `mail.event` | the mail broker saw something on a call (`src/mail/types.ts`, `MailEvent`). A `polled` that changed nothing and decided nothing is left out, since there is one every 250 ms | `type` (posted, polled, granted), `at`, `holder` (the window holding the call), `waiting`, `report.epoch`, `report.seq`, `report.turn` (idle, busy), `report.taking`, `report.done`, `report.outcome` (entered, busy, dropped, threw, withdrawn), `n` and `count` (the grant and how many entries it claimed) |
+| `mail.event` | the mail broker saw something on a call (`src/mail/types.ts`, `MailEvent`). A `polled` that changed nothing and decided nothing is left out, since there is one every 250 ms | `type` (posted, polled, granted), `at`, `holder` (the window holding the call), `waiting`, `report.epoch`, `report.seq`, `report.turn` (idle, busy), `report.taking`, `report.done`, `report.outcome` (entered, busy, dropped, threw, withdrawn, unknown), `n` and `count` (the grant and how many entries it claimed) |
 | `mail.effect` | one thing the broker decided about the `mail.event` before it (`MailEffect`) | `type` (address, grant, withdraw, settle, requeue, announce), `n`, `to` (a window), `suspect` |
 | `mail.post` | words left for a window outside a call's broker (work-listen) | `to`, null when no window is named yet |
 | `mail.take` | this server took a batch of words for Claude | `by` (say, listen, speak_and_listen), `count`, `oldestMs` (age of the oldest), `stale` (dropped as older than 15 minutes) |
-| `buddy.event` | Voice Buddy's reducer saw something (`hooks/buddy-delivery.mjs`), read from its `buddy.json` | `type` (call.start, call.end, turn.start, turn.complete, seen, confirmed, settled), `seq` (the report that carried it), `subagent`, `owner` (mine, other, unbound), `epoch`, `grant`, `ok`, `outcome` (entered, dropped, threw) |
+| `buddy.event` | Voice Buddy's reducer saw something (`hooks/buddy-delivery.mjs`), read from its `buddy.json` | `type` (call.start, call.end, turn.start, turn.complete, seen, confirmed, settled), `seq` (the report that carried it), `subagent`, `owner` (mine, other, unbound), `epoch`, `grant`, `ok`, `outcome` (entered, dropped, threw, unknown) |
 | `buddy.effect` | one thing Voice Buddy decided about the `buddy.event` before it | `type` (watch, report, confirm, submit, toast), `n`, `seq`, `turn`, `taking`, `done`, `outcome` |
 
 String fields are an allowlist per event (reasons, engine, mode, why, the flag id), in `STRINGS`; any other string is dropped, so even a one-word transcript can't land in a field. The allowlist of `call.event` and `call.effect` is built from the engine's own type tables (`EVENT_STRINGS`, `EFFECT_STRINGS`), which don't compile unless they list every event, effect and string field. Every decision of a call is in the log: talking over Claude is `speech.pause`, then `speech.resume` or `speech.stop`; on the native backend it is `speech.duck`, `words.check` and its `words.checked`, then `speech.pause`, `speech.restore` or `speech.stop`; a reply that waited for the user on speakers is a `say.requested` whose `speech.start` comes with a later event. No event carries transcript text, spoken text, file paths of audio, or tool arguments.
@@ -108,7 +108,7 @@ took them: it runs in Claude Code's process and doesn't log, but it is the only 
 Voice Buddy can't import the recorder. While the recorder is on, the call's `call.json` carries `"flight": true`
 and the mod keeps its last 20 reducer steps (`trace()` in `hooks/buddy-delivery.mjs`: enums and numbers, no
 words) in a `log` array in its `buddy.json`, each stamped with the `seq` of the report that first carried it.
-On each poll the server reads the rows numbered past the last one it logged for that window, and only the
+On each poll the server reads the rows numbered past the last one it logged for that window (a `seq` that isn't a safe integer is skipped, so a bad file can't stop later rows), and only the
 fields in `TRACE_FIELDS`; their strings pass the allowlist built from the mod's `EVENT_STRINGS` and
 `EFFECT_STRINGS`. A test checks that every string the mod can trace is in those tables.
 

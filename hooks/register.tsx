@@ -27,6 +27,10 @@ let traced: Array<TracedStep & { seq: number }> = []
 /** Moves idle delivery on and runs what it asks for. */
 function run($: EngineInterface, event: DeliveryEvent): void {
   const r = delivery.step(calls, event)
+  if (r.state.epoch !== calls.epoch) {
+    untraced = []
+    traced = []
+  }
   if (flight && (r.state !== calls || r.effects.length)) untraced.push(delivery.trace(event, r.effects))
   calls = r.state
   for (const fx of r.effects) perform($, fx).catch(() => {})
@@ -145,6 +149,7 @@ async function check($: EngineInterface, dir: string, call: CallHere | null): Pr
   const session = await $.session.id()
   const at = await $.clock.now()
   if (call?.owner !== 'mine' || call.startedAt === null) {
+    flight = false
     const owner = call?.owner === 'mine' ? 'unbound' : call?.owner
     run($, { type: 'seen', at, call: owner && owner !== 'none' ? { epoch: 0, owner } : null, grant: null, last: null })
     return

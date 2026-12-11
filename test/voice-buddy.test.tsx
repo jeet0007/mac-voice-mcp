@@ -562,6 +562,23 @@ test("with voice-mcp's flight recorder on, buddy.json carries the last steps as 
   expect(JSON.stringify(reports()).includes('branch')).toBe(false)
 })
 
+test("with the flight recorder on, a second call's log starts empty: the last call's steps aren't sent again", async ($, on) => {
+  const { clock, files, reports } = callEngine(on)
+  files[`${DIR}/call.json`] = JSON.stringify({ pid: 1, session: 's1', startedAt: EPOCH, flight: true })
+  await $.tool.call({ tool: CALL, action: 'start' } as never)
+  await clock.advance(200)
+  files[GRANT] = grant(1, 'use the other branch')
+  await clock.advance(150)
+  await $.tool.call({ tool: CALL, action: 'end' } as never)
+  delete files[GRANT]
+  files[`${DIR}/call.json`] = JSON.stringify({ pid: 1, session: 's1', startedAt: EPOCH + 10_000, flight: true })
+  await $.tool.call({ tool: CALL, action: 'start' } as never)
+  await clock.advance(200)
+  const log = reports().at(-1).log
+  expect(log.every((row: { event: { epoch?: number } }) => row.event.epoch === undefined || row.event.epoch === EPOCH + 10_000)).toBe(true)
+  expect(log.some((row: { event: { type: string } }) => row.event.type === 'settled')).toBe(false)
+})
+
 test('with the flight recorder off (call.json says nothing), buddy.json has no log', async ($, on) => {
   const { clock, files, reports } = callEngine(on)
   await $.tool.call({ tool: CALL, action: 'start' } as never)

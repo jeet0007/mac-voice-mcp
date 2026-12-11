@@ -106,6 +106,18 @@ test("recorder on: Voice Buddy's traced steps are logged once, through the same 
   mail.close();
 });
 
+test("recorder on: a step numbered past any safe integer is dropped and later steps still log", () => {
+  fresh("on");
+  const mail = new CallMail(T, () => {});
+  buddy(S1, { seq: 1, log: [{ seq: "HUGE", event: { type: "turn.start", subagent: false }, effects: [] }] });
+  writeFileSync(buddyFile(DIR, S1), readFileSync(buddyFile(DIR, S1), "utf8").replace('"HUGE"', "1e999")); // JSON.parse reads it as Infinity
+  mail.poll(S1, T);
+  buddy(S1, { seq: 2, log: [{ seq: 2, event: { type: "turn.complete", subagent: false }, effects: [] }] });
+  mail.poll(S1, T + 250);
+  assert.deepEqual(rows().filter((r) => r.ev === "buddy.event").map((r) => r.type), ["turn.complete"]);
+  mail.close();
+});
+
 test("recorder off: nothing is logged, no flight folder is made, and Voice Buddy's log is not read", () => {
   fresh("off");
   const mail = new CallMail(T, () => {});

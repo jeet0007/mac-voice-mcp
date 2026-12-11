@@ -100,9 +100,9 @@ Claude may get the words twice, the second time marked.
 ## Flight recorder
 
 When voice-mcp's flight recorder is on, `call.json` carries `"flight": true`. Each beat that reads it sets the
-mod's switch. With it on, `run()` adds `trace(event, effects)` for every step that changed the state or decided
+mod's switch, and any beat that finds the call isn't this window's turns it off. With it on, `run()` adds `trace(event, effects)` for every step that changed the state or decided
 something, and each report writes the last 20 of them in a `log` array in `buddy.json`, stamped with the
-report's `seq`. A trace holds enums and numbers only: no grant text, submit text, toast or failure reason. The
+report's `seq`. The ring empties when the epoch changes, so a new call never resends the last call's steps. A trace holds enums and numbers only: no grant text, submit text, toast or failure reason. The
 server copies new rows into its log ([flight-recorder.md](flight-recorder.md)). With the switch off the mod
 traces nothing and `buddy.json` is exactly the report.
 

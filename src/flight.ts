@@ -160,9 +160,10 @@ export function recordBuddy(report: unknown, after: number): number {
     Object.fromEntries(buddy.TRACE_FIELDS.filter((k) => o && typeof o === "object" && k in o).map((k) => [k, (o as Record<string, Field>)[k]]));
   let last = after;
   for (const row of rows.slice(-buddy.TRACE_RING) as { seq?: unknown; event?: unknown; effects?: unknown }[]) {
-    if (typeof row?.seq !== "number" || row.seq <= after) continue;
-    last = Math.max(last, row.seq);
-    flightEvent("buddy.event", { ...pick(row.event), seq: row.seq }, null);
+    if (!Number.isSafeInteger(row?.seq) || (row.seq as number) <= after) continue;
+    const seq = row.seq as number;
+    last = Math.max(last, seq);
+    flightEvent("buddy.event", { ...pick(row.event), seq }, null);
     if (Array.isArray(row.effects)) for (const fx of row.effects.slice(0, 8)) flightEvent("buddy.effect", pick(fx), null);
   }
   return last;
