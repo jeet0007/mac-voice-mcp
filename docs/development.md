@@ -48,10 +48,11 @@ Turn the volume up, keep the room quiet, and stop voice mode in other sessions w
 | `setup.ts` | Requirement checks and consent-based background installs |
 | `native-build.ts` | Builds every native binary (`native/*.swift`: the call bubble, the audio worker) with the user's `swiftc` after consent; the source hash is the opt-in |
 | `audio/protocol.ts` | The wire protocol of `native/audio-worker.swift`, defined once: commands, events, parsing. The test stub (`test/stubs/audio-worker.mjs`) imports it and `test/audio-worker-contract.test.mjs` runs the real worker against it |
-| `state/voice-mode.ts` | Every file in the voice-mode folder shared with the plugin hook and Voice Buddy (call, phase, inbox, mute, levels, listening, stop); the only importer of `hooks/voice-files.mjs` besides `config.ts` |
+| `state/voice-mode.ts` | The voice-mode folder's files shared with the plugin hook and Voice Buddy (call, phase, mute, levels, listening, stop) |
+| `mail/` | Where the user's words go. `broker.ts` is pure: it routes a call's words to the window holding it and grants them to that window's Voice Buddy (no I/O, imports only `types.ts`, tested). `mailroom.ts` is its shell and the only writer of the per-window mailboxes: `post`, `take`, `CallMail`. See `docs/specs/mailboxes.md` |
 | `worklisten.ts` | Listening for "Claude, …" while Claude works |
 | `call/engine/` | Every rule of a call, pure: `step(state, event)` returns the next state and the effects to run, `nextWake(state)` the next deadline. When a reply plays, waits, pauses or stops, the thinking ticks, hang-up phrases and fillers (`words.ts`), the idle limit. No text or audio in its state, events or effects, so each step goes to the flight recorder as it is. Imports nothing outside the directory (tested) |
-| `call/session.ts` | A call: one open mic until the user hangs up. The shell around the engine: the audio session, transcription, the texts of the replies, the inbox, `call.json`, one timer; `start`, `say`, `listen`, `end` |
+| `call/session.ts` | A call: one open mic until the user hangs up. The shell around the engine: the audio session, transcription, the texts of the replies, the call's mail, `call.json`, one timer; `start`, `say`, `listen`, `end` |
 | `mcp.ts` | A small MCP server over stdio: JSON-RPC, tools, prompts, progress, cancellation |
 | `proc.ts` | Child-process helpers: PATH lookup, a promise-based runner, and error types |
 | `doctor.ts` | `mac-voice-mcp doctor`: a self-check of the voice pipeline, PASS, WARN or FAIL against fixed limits |
@@ -60,7 +61,7 @@ Turn the volume up, keep the room quiet, and stop voice mode in other sessions w
 | `bubble.ts` | Starting and stopping the call bubble, and sending it the live transcript |
 | `voice.ts`, `server.ts`, `index.ts` | The round trip, the MCP tools and prompts, and the CLI |
 | `skills/`, `hooks/` | The Claude Code plugin's `/mac-voice-mcp:talk`, `:call`, `:hangup` and `:setup` commands, the `voice-help` skill, and the stay-in-voice hook (`voice-mode-lib.mjs`) |
-| `hooks/register.tsx`, `hooks/buddy-delivery.mjs`, `hooks/voice-tools.mjs` | Voice Buddy, the plugin's mod: the voice band, type to interrupt, and idle delivery on a call. `buddy-delivery.mjs` is the pure delivery state machine. Tests: `test/voice-buddy.test.tsx` (`claude plugin test .`) and `test/buddy-delivery.test.mjs` |
+| `hooks/register.tsx`, `hooks/buddy-delivery.mjs`, `hooks/voice-tools.mjs` | Voice Buddy, the plugin's mod: the voice band, type to interrupt, and idle delivery on a call. `buddy-delivery.mjs` is the pure state machine that reports Claude's turn and runs the server's grants. Tests: `test/voice-buddy.test.tsx` (`claude plugin test .`) and `test/buddy-delivery.test.mjs` |
 | `hooks/voice-paths.mjs`, `hooks/voice-texts.mjs` | Node-free names of the voice-mode files, and what the model reads from the hook and mod. The server, hook and mod all import them; `voice-files.mjs` and `texts.ts` re-export them |
 
 The package installs two commands: `mac-voice-mcp` (the one `npx -y mac-voice-mcp` runs), and `voice-mcp`.

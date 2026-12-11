@@ -13,7 +13,7 @@ Every knob named here is in [configuration.md](../configuration.md).
 `speakAndListen` in `voice.ts` runs these steps in order.
 
 1. It waits for a spoken update from an earlier call to finish (`finishSpeaking`). There is one speaker.
-2. It stops the work listener and takes anything still waiting in the inbox (`takeInbox`). The mic belongs to
+2. It stops the work listener and takes anything still waiting for this window (`take`, see [mailboxes.md](mailboxes.md)). The mic belongs to
    this turn now. Words the user said while Claude worked, and that the hook has not delivered yet, become a
    note on this result (`interjectionNote`). See [voice-mode.md](voice-mode.md).
 3. It clamps `listen_seconds` to between 1 and `MAX_LISTEN_SECONDS` (120). A missing or non-finite value

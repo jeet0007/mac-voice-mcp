@@ -18,15 +18,15 @@ The shared names are defined once, in `hooks/voice-paths.mjs`. It uses no Node, 
 too (see [voice-buddy.md](voice-buddy.md)). `hooks/voice-files.mjs` re-exports it and adds the file reads the
 server and the hook share. Both are plain JavaScript with no build step, because an installed plugin has no
 `dist/`. The hook imports them as is. The server imports `../hooks/voice-files.mjs`, which ships in the npm
-package beside `dist/`. Only two TypeScript modules import it, `src/state/voice-mode.ts` and `src/config.ts`.
-`config.ts` needs `cacheRoot` before `voice-mode.ts` can load. `hooks/after-tool.sh` cannot import it, and a
+package beside `dist/`. Three TypeScript modules import it: `src/state/voice-mode.ts`,
+`src/mail/mailroom.ts` (the mailboxes) and `src/config.ts`, which needs `cacheRoot` before `voice-mode.ts` can load. `hooks/after-tool.sh` cannot import it, and a
 test checks its copy of the lookup.
 
 | File | Written by | Read by | Format and meaning |
 |---|---|---|---|
 | `listening.state` | hook | server | `{"session", "at"}`. This session is in voice mode, marked at `at` ms. |
 | `stop` | Voice Buddy | server | `{"at", "session"}`. The user started typing at `at` ms. |
-| `inbox/*.json` | server | hook, server | `{"text", "at"}`. Something the user said to Claude while it worked. |
+| `sessions/<session>/` | server, Voice Buddy | server, hook, Voice Buddy | One window's mailbox: what the user said to it, and Voice Buddy's grants. See [mailboxes.md](mailboxes.md). |
 | `phase.json` | server | Voice Buddy, call bubble | `{"phase", "at"}`. What the voice turn is doing now. |
 | `call.json` | server, hook | server, hook, Voice Buddy, call bubble | Who is on a call, and which session it belongs to. |
 | `mute` | call bubble | server | Present while the call is muted. The mic hears nothing. |
@@ -61,33 +61,21 @@ display of your own can read it. There is one file for the whole Mac, because th
 time. `VOICE_MCP_PHASE_FILE=0` turns it off. Writing is best effort. The band is optional, so a write error
 is ignored, and a display that cannot read the file shows nothing.
 
-### The inbox
+### The mailbox
 
-The work listener leaves what the user said in `inbox/`, one file per message (`addToInbox`).
-
-- What the user said is private. The folder is `0700` and each file is `0600`. The folder mode is set again on
-  every write, which also fixes a folder an older version created with looser permissions.
-- The file name is `<ms>-<random>.json`, made by the server and never taken from the text. The text is only
-  ever read back as a JSON string. The file is created with `wx`, so it never overwrites another.
-- Text longer than `INBOX_MAX_CHARS` (1000) is cut and ends in an ellipsis. A 30-second interjection is about
-  100 words, so the cap only cuts whisper running on.
-
-`takeInbox` drains the inbox oldest first and deletes what it takes. The server and every session's hook drain
-the same folder. Each entry is claimed by renaming it to `<name>.<pid>.taken` first. Only one rename wins, so
-the server and hooks never deliver a message twice. Entries older than `INBOX_MAX_AGE_MS` (15 minutes) are stale and dropped.
+The work listener leaves what the user said in the mailbox of the session `listening.state` names, one file per
+message (`post`). With no session named, the words stay in the server's memory for its next voice turn. The
+folder contract, privacy rules and claim by rename are in [mailboxes.md](mailboxes.md).
 
 Two readers hand the words to Claude.
 
 - The hook, after any tool call by the main Claude (not a subagent, whose tool calls carry `agent_id`), or when
-  Claude tries to stop. It takes the inbox only if this session holds `listening.state` or is on the call.
+  Claude tries to stop. It takes only its own session's mailbox: the server already decided whose words they are.
 - The next voice turn, or a call's `say`, through `interjectionNote`. This catches words the hook has not
   delivered yet.
 
-Voice Buddy is a third reader, on a call only, while Claude is idle: it hands the words over as the user's next
-message (see [voice-buddy.md](voice-buddy.md)). It hands over only when `call.json` names its own session, read again on
-every poll. A window the call has moved away from, or whose call ended, stops polling. While `call.json` names
-no session yet (the hook hasn't added it), it waits. It claims by blanking the file before submitting, which
-the rename claim can't see; the plan to remove that race is in the call-mode spec's open work.
+On a call, Voice Buddy hands words to idle Claude through grants the server writes for it. It never takes
+entries itself (see [voice-buddy.md](voice-buddy.md)).
 
 An entry with empty text means the user said only the name ("Claude?"). Both readers phrase it as "only your
 name: they want to talk".
@@ -103,11 +91,11 @@ name: they want to talk".
 | `PostToolUse(speak_and_listen)`, otherwise | Clears voice mode and this session's `listening.state`. |
 | `PostToolUseFailure(speak_and_listen)` | Clears both. The call failed (not set up, mic blocked, busy). |
 | `PostToolUse(call)`, `start` succeeded | Clears both, and adds this session to `call.json` (write then rename). Only when `call.json` names no session or this one: a start that started nothing (cancelled by `call end`) still succeeds, and must not take over another window's call. |
-| `PostToolUse`, any other tool | Hands over the inbox as added context. |
+| `PostToolUse`, any other tool | Hands over this session's mailbox as added context. |
 | `UserPromptSubmit` | Clears both. The user is back at the keyboard. |
-| `Stop` | Hands over the inbox first. Otherwise sends Claude back to `speak_and_listen` once per spoken answer. |
+| `Stop` | Hands over this session's mailbox first. Otherwise sends Claude back to `speak_and_listen` once per spoken answer. |
 | `Notification(permission_prompt)` on a call | Writes `permission`, so the call says `PERMISSION_NOTICE` aloud. |
-| `SessionEnd` | Clears both, and removes `call.json` if this session is on the call, which ends it. |
+| `SessionEnd` | Clears both, removes this session's mailbox, and removes `call.json` if this session is on the call, which ends it. |
 
 "User heard" means the result's first text does not start with one of `NOT_HEARD_PREFIXES`. Only the start is
 checked, so a user who says one of those phrases does not end voice mode. The prefixes are listed in
@@ -117,14 +105,14 @@ The `Stop` nudge cannot loop. It fires at most once per spoken answer (`nudged`)
 is set, and not once the state is 30 minutes old (`EXPIRE_MS`). When the hook lets Claude stop, it also removes
 `listening.state`. Claude is done working, so nothing said now could reach it, and the mic closes.
 
-`VOICE_MCP_STAY_IN_VOICE=0` in Claude Code's environment turns the nudge off. The work listener and the inbox
+`VOICE_MCP_STAY_IN_VOICE=0` in Claude Code's environment turns the nudge off. The work listener and the mailbox
 still work.
 
 ## The work listener
 
 The work listener lets the user talk to Claude while it works (PR #18). After a voice turn in which the user
 answered, the mic stays open. Anything said that starts with Claude's name ("Claude, use the other branch") is
-transcribed on this Mac and left in the inbox. Everything else is transcribed, checked for the name, and
+transcribed on this Mac and left in the listening session's mailbox. Everything else is transcribed, checked for the name, and
 dropped. Nothing is kept.
 
 ### When it runs
@@ -167,7 +155,7 @@ The session closes after each utterance. There is one recorder at a time, so the
 opens the mic again. Audio with no speech, or digital silence, is skipped. Speech is transcribed from memory
 with the model already on disk (`ensureModel({ download: false })`).
 
-When `parseInterjection` finds the name, the rest of the text goes to the inbox and a soft "got it" chime
+When `parseInterjection` finds the name, the rest of the text goes to the listening session's mailbox and a soft "got it" chime
 plays.
 
 ### Recognising the name

@@ -49,37 +49,52 @@ These facts decide the layout. Each was checked on Claude Code 2.1.345.
 
 ## Idle delivery
 
-`hooks/buddy-delivery.mjs` decides. `step(state, event)` returns the next state and the effects to run.
-`register.tsx` feeds it events and runs the effects. The state has three parts.
+Voice Buddy never takes the user's words itself: its `$.fs` cannot rename or delete, so it could not claim
+them atomically. The call-holding server decides. Voice Buddy reports Claude's turn to it, and runs the one
+batch the server grants this window ([mailboxes.md](mailboxes.md) has the folder contract and the server's
+rules).
 
-| Part | Values | Meaning |
-|---|---|---|
-| `call` | `off` | No call in this window. |
-| | `unbound` | A call started here, and no poll has seen `call.json` name this window yet. |
-| | `mine` | The last poll saw `call.json` name this window. |
-| | `broken` | A submit failed on this call. Delivery stays off until the next call start; a beat that sees the call gone or another window's turns it `off`, so the timer stops. |
-| `mainTurn` | boolean | Claude's main loop is in a turn. Its tool calls and the hook deliver then. |
-| `delivering` | boolean | A poll holds the one delivery slot. |
+`hooks/buddy-delivery.mjs` decides. `step(state, event)` returns the next state and the effects to run.
+`register.tsx` feeds it events and runs the effects.
+
+| Part | Meaning |
+|---|---|
+| `call` | `on` from a call start here until `call end`, or until a beat sees another window's call or none. |
+| `epoch` | The call's `startedAt`, once a beat saw `call.json` name this window. Grants of any other epoch are ignored. |
+| `mainTurn` | Claude's main loop is in a turn (a subagent's turn doesn't count). |
+| `job` | The grant being submitted now. |
+| `done`, `outcome` | The last grant finished, and how: `entered`, `busy`, `withdrawn`, `dropped` or `threw`. |
+| `seq` | The last report's number. |
 
 | Event | From | Effect |
 |---|---|---|
 | `call.start` | `call` tool, action `start`, not denied or an error; or a reload while `call.json` names this window | `watch`: start the timer |
 | `call.end` | `call` tool, action `end` | none |
-| `turn.start`, `turn.complete` | the main loop only (no `agentId`) | none |
-| `poll` | each timer beat | `check`, when the call is on, Claude is idle and no poll holds the slot |
-| `call.seen` | the beat that took the slot, with whose call `call.json` names; any beat while `broken` | `submit` for this window's call; `other` or `none` turns delivery off |
-| `submit.settled` | `ok`, `skipped` (no words), `dropped` or `threw` | for `dropped` and `threw`: `restore` the entries and `toast` once |
+| `turn.start`, `turn.complete` | every turn; ignored with an `agentId` | `report` |
+| `seen` | each beat while the call is on: whose call `call.json` names and its `startedAt`, `grant.json`, and on a new epoch this window's last `buddy.json` | `report` on a new epoch; for a new grant, see below |
+| `confirmed` | the re-read after reporting `taking` | `submit`, or `report` it `withdrawn` |
+| `settled` | `$.prompt.submit` resolved or threw | `report` the outcome; `toast` for `dropped` and `threw` |
 
-The poll takes the slot before its first `await`, so a beat that starts while another waits on the disk
-skips. A beat that took the slot and fails before `call.seen` (an env or session read throws) gives it back
-with `submit.settled` `skipped`, so the next beat can deliver. The shell blanks each entry before submitting it, so the hook can't hand the same words over again
-mid-turn, and the server removes blank files. A call that ends while a beat checks hands nothing over.
+A new grant (this epoch, `n` above `done`, no job running) is handled at once:
+
+- During a main turn it is reported `busy`, and the server puts it back for the hook.
+- Otherwise the mod reports `taking`, waits for that write, and re-reads `call.json` and `grant.json`. Only if
+  the call is still this window's at the same epoch and the grant is still there does it submit, as the user
+  (`asUser: true`). Then it reports the outcome. A re-read that throws (an env or session read) counts as
+  `withdrawn`, so the job is freed and the next grant still runs.
+
+The job is set inside `step`, so a second beat that reads the same grant while the first waits on the disk does
+nothing. Every exit from a job settles it: `confirmed` false, or `settled` from a submit that resolved or threw.
+A beat that sees the call gone or another window's turns `call` off, even right after a failed submit, so the
+timer stops when the call ends from the bubble or idle. Reports go out through one write chain, in order. Each report holds the whole state, and `seq` is the
+clock at the first report of a call, then one more each time. After a reload the mod reads its own last report
+and carries on from its `seq` and `done`, so it never submits a finished grant again.
 
 ## The timer
 
-One `$.clock.every(150)` timer drives both the band and the inbox poll. Each beat reads `call.json` once, for
-both. The first beat runs at once and only draws the band, so the inbox is first checked 150 ms after a
-call starts, as before. The timer stops when the band has nothing to show and the call is off here.
+One `$.clock.every(150)` timer drives both the band and the grant check. Each beat reads `call.json` once, for
+both. The first beat runs at once and only draws the band, so the grant is first checked 150 ms after a
+call starts. The timer stops when the band has nothing to show and the call is off here.
 
 ## Type-checking
 

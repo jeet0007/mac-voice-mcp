@@ -54,8 +54,8 @@ Claude is still writing (MCP only sees finished tool calls), telephony, cloud sp
 - **During:** the mic stays open. Silence never ends the call.
 - **End:** the user says a hang-up phrase ("hang up", "bye Claude", "end the call"), types `/mac-voice-mcp:hangup`,
   or Claude calls `call { action: "end" }`. Also ends on session end, or after `VOICE_MCP_CALL_IDLE_MINUTES`
-  (default 30) with nobody speaking. Ending stops the recorder within 1 s, releases the lock and empties the
-  inbox. Nothing is spoken. Claude notes the end on screen.
+  (default 30) with nobody speaking. Ending stops the recorder within 1 s, releases the lock and discards
+  undelivered words. Nothing is spoken. Claude notes the end on screen.
 - **One call per Mac:** another window's `speak_and_listen` returns "on a call in another window".
 
 ### Tools (MCP)
@@ -175,7 +175,7 @@ Knobs and defaults are in [configuration](../configuration.md).
 - `held` and `speaking` carry `owesReply`: the user's words reached Claude meanwhile, so Claude is thinking
   once the says have played.
 - `missed`: things the user said that speech to text failed on, since the last one it heard.
-- `undelivered`: words are in the inbox that nobody has handed to Claude yet.
+- `undelivered`: words wait (in the server, the holder's mailbox or a grant) that nobody has handed to Claude yet.
 
 An `Interruption` is the user talking over a reply, until their words stop it or it plays on as before. It
 holds `at` (when it began), `pending` (its utterances still being transcribed), `filler` (one of them was
@@ -203,7 +203,7 @@ Every event carries `at`, wall-clock ms stamped by the shell.
 | `words.checked` | The answer to `words.check`: `words` true or false, or null when whisper could not take the request in time; `quietMs`, how long the user has been quiet. |
 | `say.requested` | Claude called `say`. |
 | `playback.ended` | The say finished, was stopped or failed. |
-| `inbox.drained` | `listen`, the plugin hook or Voice Buddy took the user's words. |
+| `inbox.drained` | `listen`, the plugin hook or Voice Buddy took the user's words: nothing waits any more. |
 | `end.requested` | An end asked for from outside: `requested` (Claude or a shutdown), `session-ended` (call.json gone), `mic-lost` (the recorder failed). |
 | `tick` | The wake `nextWake` asked for. Harmless at any other time. |
 
@@ -216,7 +216,7 @@ Every event carries `at`, wall-clock ms stamped by the shell.
 | `speech.pause` / `speech.resume` | Pause at the exact position; resume from it. |
 | `speech.stop` | Stop a playing say. |
 | `speech.drop` | A queued say that never plays. |
-| `deliver` | Put the utterance in the inbox. `interrupted` names the reply its words stopped and `playedMs` of it played; `missed` is how many things said before it were lost. |
+| `deliver` | Post the utterance to the call's mail. `interrupted` names the reply its words stopped and `playedMs` of it played; `missed` is how many things said before it were lost. |
 | `words.check` | Look for words in what the user has said so far over `say`. The answer comes back as `words.checked`. |
 | `cue` | Play `thinking-tick`. |
 | `teardown` | End the call for an `EndReason`: an end request, `hang-up` or `idle`. |
@@ -287,8 +287,9 @@ holds the mic lock throughout, so other windows' voice turns give up at once. On
 backend the mic cannot hear the user while `say` plays (`src/audio/device.ts`). On headphones and on the
 native backend it can, so the user can talk over Claude.
 
-Each utterance is transcribed on the Mac and left in the inbox for `listen`, `say`, the plugin hook or Voice
-Buddy to hand to Claude. Utterances are transcribed in the order they were said, one chain. A failure in
+Each utterance is transcribed on the Mac and posted to the call's mail, which routes it to the window holding
+the call for `listen`, `say`, the plugin hook or Voice Buddy to hand to Claude ([mailboxes.md](mailboxes.md)).
+Utterances are transcribed in the order they were said, one chain. A failure in
 the chain is logged and does not stop the rest of the call being heard. The shell counts finals queued or
 running, because a word check would wait behind them in whisper. The live transcript only asks for a
 partial when none are. The call's `LiveTranscript` serves both the bubble's live words and the word check
@@ -311,12 +312,11 @@ A poll every 250 ms (`WATCH_MS`) checks the world outside the engine.
   call ends with `session-ended`. The `session` the hook adds is recorded as this window's own, so another
   window's typing cannot stop the call.
 - **Permission notice.** If the permission file exists, the shell removes it and says `PERMISSION_NOTICE`.
-- **Inbox.** Voice Buddy hands entries over only while `call.json` names its own window (its rules:
-  [voice-buddy.md](voice-buddy.md#idle-delivery)). A poll that starts while
-  another is still reading the inbox skips, so words are submitted once. A submit Claude Code drops (`{drop}`) counts
-  as failed: the entries are put back and a toast says why. Voice Buddy blanks an inbox entry once it has handed it to Claude, so the shell deletes empty
-  files and nothing is kept. When no `.json` entry is left and the engine has words undelivered, it sends
-  `inbox.drained`.
+- **Mail.** The shell hands the session `call.json` names and that window's Voice Buddy report to the mail
+  broker, which addresses waiting words and grants them ([mailboxes.md](mailboxes.md)). While words wait it
+  wakes any `listen`. When nothing waits and the engine has words undelivered, it sends `inbox.drained`.
+- **Delivery failed.** After Voice Buddy's second failed submit on a call, the call says
+  `DELIVERY_FAILED_NOTICE` once.
 
 ### Say
 
@@ -332,7 +332,7 @@ once, while the one before it may still play (a goodbye).
 
 ### Delivery
 
-`deliver` adds the transcript to the inbox and wakes any waiting `listen`. An interrupted utterance is
+`deliver` posts the transcript to the call's mail and wakes any waiting `listen`. An interrupted utterance is
 prefixed with `(You interrupted Claude after: '<words heard so far>')`. When speech to text failed on earlier
 utterances, a `voice-mcp note` tells Claude how many and why, asks it to tell the user what it did hear, and
 names the failure file. The bubble gets only the transcript; the notes are for Claude.
@@ -345,7 +345,7 @@ future `/issue`: `{ at, error, failures, model, version, platform }`.
 The call ends when the user says a hang-up phrase, when Claude calls `call end`, after
 `VOICE_MCP_CALL_IDLE_MINUTES` without a word either way (fractions work; the tests use seconds), when
 call.json disappears, when the recorder fails, or at shutdown. Teardown runs synchronously, so a shutdown
-that exits right after leaves nothing behind. It aborts the loop, empties the inbox, removes call.json and
+that exits right after leaves nothing behind. It aborts the loop, discards undelivered words and any open grant, removes call.json and
 the mute and levels files, stops the bubble and clears the phase. It stops the recorder at once; the mic is
 given back once the recorder has exited, and the next `start` waits for that. `endedBecause` tells a later
 `listen` or `say` why: "the user hung up", "nobody said anything for N minutes", or the reason given to
