@@ -17,7 +17,7 @@
  *
  * Talking while Claude works: after a spoken answer the hook marks this session in listening.state,
  * and the MCP server keeps listening for "Claude, …" (src/worklisten.ts), leaving what it hears in
- * inbox/. After any tool call, or when Claude tries to stop, the hook hands those words to Claude.
+ * this session's mailbox. After any tool call, or when Claude tries to stop, the hook hands those words to Claude.
  * Typing or the session ending removes the mark, which stops the listening.
  *
  * State is one small file per Claude Code session, and expires after 30 idle minutes.
@@ -25,7 +25,7 @@
  */
 import { mkdirSync, renameSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
 import path from "node:path";
-import { cacheRoot, callFile, isAlive, listeningFile, permissionFile, readJson, takeInbox, voiceModeDir } from "./voice-files.mjs";
+import { cacheRoot, callFile, isAlive, listeningFile, mailbox, permissionFile, readJson, sessionName, takeMailbox, voiceModeDir } from "./voice-files.mjs";
 import { interjectionReason, STOP_REASON } from "./voice-texts.mjs";
 
 export { interjectionReason, STOP_REASON };
@@ -48,7 +48,7 @@ export const NOT_HEARD_PREFIXES = [
   "(You're on a call with the user",
 ];
 
-const stateFile = (dir, sessionId) => path.join(dir, `${String(sessionId).replace(/[^A-Za-z0-9_-]/g, "_").slice(0, 100)}.json`);
+const stateFile = (dir, sessionId) => path.join(dir, `${sessionName(sessionId)}.json`);
 
 const readState = (dir, sessionId) => readJson(stateFile(dir, sessionId));
 
@@ -109,10 +109,9 @@ export function onCall(dir, session) {
   return readCall(dir)?.session === session;
 }
 
-/** Take what the user said while this session worked (oldest first), if this is the session listening or on a call. */
+/** Take what the user said to this session (oldest first): the server left it in this session's mailbox only. */
 export function takeInterjections(dir, session, now = Date.now()) {
-  if (readListening(dir)?.session !== session && !onCall(dir, session)) return [];
-  return takeInbox(dir, now).map((e) => e.text);
+  return takeMailbox(dir, session, now).map((e) => e.text);
 }
 
 /**
@@ -178,6 +177,7 @@ export function handle(input, { env = process.env, now = Date.now() } = {}) {
       clearState(dir, session);
       clearListening(dir, session);
       if (onCall(dir, session)) rmSync(callFile(dir), { force: true }); // the server notices and ends the call
+      rmSync(mailbox(dir, session), { recursive: true, force: true }); // nothing said to this session is kept
       return { exitCode: 0 };
     case "Notification":
       // The call speaks it, so its voice and mic gate apply. Other notifications (idle) are normal on a call.

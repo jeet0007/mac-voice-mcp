@@ -6,7 +6,7 @@ import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
-import { cacheRoot, callFile, inboxDir, listeningFile, muteFile, permissionFile, phaseFile, stopFile, voiceModeDir } from "../hooks/voice-files.mjs";
+import { buddyFile, cacheRoot, callFile, grantFile, listeningFile, mailbox, mailInbox, muteFile, permissionFile, phaseFile, stopFile, voiceModeDir } from "../hooks/voice-files.mjs";
 import * as paths from "../hooks/voice-paths.mjs";
 import { handle, heardUser, NOT_HEARD_PREFIXES, STOP_REASON } from "../hooks/voice-mode-lib.mjs";
 
@@ -195,8 +195,13 @@ test("the server, the hook and Voice Buddy resolve the same voice-mode files", (
   }
   assert.equal(paths.cacheRoot({}), undefined, "no HOME: the mod finds nothing");
   assert.deepEqual(
-    [listeningFile, inboxDir, callFile, muteFile, permissionFile, stopFile, phaseFile].map((f) => f("/d")),
-    ["/d/listening.state", "/d/inbox", "/d/call.json", "/d/mute", "/d/permission", "/d/stop", "/d/phase.json"],
+    [listeningFile, callFile, muteFile, permissionFile, stopFile, phaseFile].map((f) => f("/d")),
+    ["/d/listening.state", "/d/call.json", "/d/mute", "/d/permission", "/d/stop", "/d/phase.json"],
+  );
+  // test/voice-buddy.test.tsx reads and writes the same two mailbox files.
+  assert.deepEqual(
+    [mailbox, mailInbox, grantFile, buddyFile].map((f) => f("/d", "a/b.c")),
+    ["/d/sessions/a_b_c", "/d/sessions/a_b_c/inbox", "/d/sessions/a_b_c/grant.json", "/d/sessions/a_b_c/buddy.json"],
   );
 });
 
@@ -204,8 +209,9 @@ test("the server, the hook and Voice Buddy resolve the same voice-mode files", (
 
 import { writeFileSync as writeFileSyncW, mkdirSync as mkdirSyncW, existsSync as existsSyncW } from "node:fs";
 
-function leaveInInbox(env, text, at = Date.now()) {
-  const inbox = path.join(env.VOICE_MCP_CACHE_DIR, "voice-mode", "inbox");
+/** What the server does with words for `session`: leave them in its mailbox. */
+function leaveInInbox(env, text, at = Date.now(), session = "s1") {
+  const inbox = mailInbox(path.join(env.VOICE_MCP_CACHE_DIR, "voice-mode"), session);
   mkdirSyncW(inbox, { recursive: true });
   writeFileSyncW(path.join(inbox, `${at}-x${Math.random().toString(36).slice(2, 12)}.json`), JSON.stringify({ text, at }));
 }
@@ -360,27 +366,28 @@ test("the call never reads a half-written call.json while the hook marks it as t
   assert.equal(JSON.parse(readFileSync(file, "utf8")).session, "s1");
 });
 
-test("a call whose server died without hanging up is over: what the user says isn't taken by that session", () => {
+test("a call whose server died without hanging up is over; words it left for this session still reach it", () => {
   const { env, run } = setup();
   const file = startCall(env, "s1", run);
   const dead = spawnSync(process.execPath, ["-e", ""]).pid;
   writeFileSyncW(file, JSON.stringify({ ...JSON.parse(readFileSync(file, "utf8")), pid: dead }));
-  leaveInInbox(env, "meant for another window");
-  assert.deepEqual(run("PostToolUse", { tool_name: "Bash", tool_input: {}, tool_response: "ok" }), { exitCode: 0 });
+  leaveInInbox(env, "said to this window");
+  const r = run("PostToolUse", { tool_name: "Bash", tool_input: {}, tool_response: "ok" });
+  assert.match(r.context, /the user said by voice: "said to this window".*\(speak_and_listen\)/, "the call is over, so not (say)");
   assert.equal(existsSyncW(file), false, "the stale call.json is cleaned up");
 });
 
-test("the server and hooks draining the inbox at the same time hand each thing the user said over exactly once", async () => {
+test("the server and hooks draining a mailbox at the same time hand each thing the user said over exactly once", async () => {
   const { env, run } = setup();
   startCall(env, "s1", run);
   const dir = path.join(env.VOICE_MCP_CACHE_DIR, "voice-mode");
   for (let i = 0; i < 2000; i++) leaveInInbox(env, `said ${i}`);
   const lib = path.join(ROOT, "hooks", "voice-mode-lib.mjs");
-  const server = path.join(ROOT, "dist", "state", "voice-mode.js");
+  const server = path.join(ROOT, "dist", "mail", "mailroom.js");
   // Paths go in as arguments (process.argv[1], [2]), so the code is constant.
   const drains = [
     [`import(process.argv[1]).then((m) => process.stdout.write(JSON.stringify(m.takeInterjections(process.argv[2], "s1"))))`, lib, dir],
-    [`import(process.argv[1]).then((m) => process.stdout.write(JSON.stringify(m.takeInbox().map((e) => e.text))))`, server],
+    [`import(process.argv[1]).then((m) => process.stdout.write(JSON.stringify(m.take("s1").map((e) => e.text))))`, server],
   ];
   const readers = Array.from({ length: 4 }, (_, i) => {
     const p = spawn(process.execPath, ["-e", ...drains[i % 2]], { env: { ...process.env, ...env } });
@@ -398,10 +405,15 @@ test("typing keeps the call; the session ending removes call.json (the server th
   const file = startCall(env, "s1", run);
   run("UserPromptSubmit", { prompt: "also check the tests" });
   assert.equal(JSON.parse(readFileSync(file, "utf8")).session, "s1");
+  leaveInInbox(env, "never handed over", Date.now(), "s1");
+  leaveInInbox(env, "for the other window", Date.now(), "s2");
   handle({ session_id: "s2", hook_event_name: "SessionEnd" }, { env });
   assert.ok(existsSyncW(file), "another session ending leaves the call alone");
   run("SessionEnd");
   assert.equal(existsSyncW(file), false);
+  const dir = path.join(env.VOICE_MCP_CACHE_DIR, "voice-mode");
+  assert.equal(existsSyncW(mailbox(dir, "s1")), false, "nothing said to an ended session is kept");
+  assert.equal(existsSyncW(mailbox(dir, "s2")), false);
 });
 
 test("a permission prompt on this session's call asks the call to say so; idle notices and other sessions don't", () => {

@@ -1,12 +1,12 @@
 // Voice Buddy, the mod half of the plugin: the voice band, type to interrupt, and idle delivery on a call. See docs/specs/voice-buddy.md.
 import type { EngineInterface, Register, Timer } from 'claude-code'
 import * as delivery from './buddy-delivery.mjs'
-import type { CallOwner, DeliveryEvent } from './buddy-delivery.mjs'
+import type { DeliveryEffect, DeliveryEvent, Grant, Report } from './buddy-delivery.mjs'
 import * as paths from './voice-paths.mjs'
 import { IDLE_DELIVERY_NOTE } from './voice-texts.mjs'
 import { CALL, SPEAK } from './voice-tools.mjs'
 
-/** How often the band refreshes and, on a call with Claude idle, the inbox is checked. */
+/** How often the band refreshes and, on a call, the server's grant is checked. */
 const TICK_MS = 150
 /** How long a spoken update (listen: false) may still be playing after its call returned. */
 const UPDATE_PLAYS_MS = 30_000
@@ -18,11 +18,13 @@ let reported = false // already said once that it couldn't
 
 // --- A call ---
 let calls = delivery.initial
-/** Moves idle delivery on, and returns what it asks for. */
-function act(event: DeliveryEvent) {
+/** buddy.json writes, in order: the server must never read an older report after a newer one. */
+let writes: Promise<unknown> = Promise.resolve()
+/** Moves idle delivery on and runs what it asks for. */
+function run($: EngineInterface, event: DeliveryEvent): void {
   const r = delivery.step(calls, event)
   calls = r.state
-  return r.effects
+  for (const fx of r.effects) perform($, fx).catch(() => {})
 }
 /** When this window's call started (call.json's startedAt), while it's on; null otherwise. */
 let callStartedAt: number | null = null
@@ -86,7 +88,7 @@ function noticeTyping($: EngineInterface): void {
   })
 }
 
-type CallHere = { owner: Exclude<CallOwner, 'mine' | 'unbound'> } | { owner: 'mine' | 'unbound'; startedAt: number | null }
+type CallHere = { owner: 'other' | 'none' } | { owner: 'mine' | 'unbound'; startedAt: number | null }
 
 /** Whose call is on: this window's, another window's, or one the hook hasn't named a window for yet. */
 async function callHere($: EngineInterface, dir: string): Promise<CallHere> {
@@ -124,49 +126,74 @@ async function currentMood($: EngineInterface, dir: string, call: CallHere | nul
   return (await listeningHere($, dir)) ? 'standby' : null
 }
 
-/** Read the inbox entries that still have words in them, oldest first. */
-async function readInbox($: EngineInterface, inbox: string): Promise<Array<{ file: string; text: string }>> {
-  let names: string[]
+async function readJson<T>($: EngineInterface, file: string): Promise<T | null> {
   try {
-    names = (await $.fs.list(inbox)).filter((e) => e.kind === 'file' && e.name.endsWith('.json') && e.size > 0).map((e) => e.name)
+    return JSON.parse(await $.fs.read(file)) as T
   } catch {
-    return [] // no inbox yet
+    return null // missing, or half-written: no news this beat
   }
-  const out: Array<{ file: string; text: string }> = []
-  for (const name of names.sort()) {
-    const file = `${inbox}/${name}`
-    try {
-      const { text } = JSON.parse(await $.fs.read(file)) as { text?: unknown }
-      if (typeof text === 'string') out.push({ file, text })
-    } catch {
-      /* taken by voice-mcp meanwhile, or not ours */
-    }
-  }
-  return out
 }
 
-/** On a call with Claude idle, after a poll took the delivery slot: hand what the user said to Claude as their next message. */
-async function deliverInbox($: EngineInterface, dir: string, owner: CallOwner): Promise<void> {
-  if (!act({ type: 'call.seen', owner }).some((fx) => fx.type === 'submit')) return
-  let settled: DeliveryEvent = { type: 'submit.settled', outcome: 'skipped' }
-  let entries: Array<{ file: string; text: string }> = []
-  try {
-    entries = await readInbox($, paths.inboxDir(dir))
-    if (!entries.length) return
-    // Blanked before submitting, so the hook can't hand the same words over again mid-turn.
-    // voice-mcp removes the blank files.
-    for (const e of entries) await $.fs.write(e.file, '')
-    try {
-      const r = await $.prompt.submit({ text: entries.map((e) => e.text).join('\n'), asUser: true })
-      settled = r.drop === undefined ? { type: 'submit.settled', outcome: 'ok' } : { type: 'submit.settled', outcome: 'dropped', reason: r.drop }
-    } catch (err) {
-      settled = { type: 'submit.settled', outcome: 'threw', reason: err instanceof Error ? err.message : String(err) }
+/** On a call, after a poll: what call.json, the server's grant and this window's last report say now. */
+async function check($: EngineInterface, dir: string, call: CallHere | null): Promise<void> {
+  const session = await $.session.id()
+  const at = await $.clock.now()
+  if (call?.owner !== 'mine' || call.startedAt === null) {
+    const owner = call?.owner === 'mine' ? 'unbound' : call?.owner
+    run($, { type: 'seen', at, call: owner && owner !== 'none' ? { epoch: 0, owner } : null, grant: null, last: null })
+    return
+  }
+  const epoch = call.startedAt
+  const grant = await readJson<Grant>($, paths.grantFile(dir, session))
+  const last = calls.epoch === epoch ? null : await readJson<Report>($, paths.buddyFile(dir, session))
+  run($, { type: 'seen', at, call: { epoch, owner: 'mine' }, grant, last })
+}
+
+/** Right before submitting: is the call still this window's, and the grant still out? */
+async function stillGranted($: EngineInterface, n: number): Promise<boolean> {
+  const dir = await voiceModeDir($)
+  if (!dir) return false
+  const session = await $.session.id()
+  const call = await readJson<{ session?: unknown; startedAt?: unknown }>($, paths.callFile(dir))
+  const grant = await readJson<Grant>($, paths.grantFile(dir, session))
+  return call?.session === session && call.startedAt === calls.epoch && grant?.epoch === calls.epoch && grant.n === n
+}
+
+async function perform($: EngineInterface, fx: DeliveryEffect): Promise<void> {
+  switch (fx.type) {
+    case 'watch':
+      return wake($)
+    case 'report':
+      writes = writes
+        .then(async () => {
+          const dir = await voiceModeDir($)
+          if (dir) await $.fs.write(paths.buddyFile(dir, await $.session.id()), JSON.stringify(fx.report))
+        })
+        .catch(() => {})
+      return
+    case 'confirm':
+      await writes // the server sees "taking" before anything is submitted
+      return run($, { type: 'confirmed', ok: await stillGranted($, fx.n).catch(() => false) })
+    case 'submit': {
+      const n = fx.n
+      // Whichever settles first wins; delivery ignores the other, as the job is gone by then.
+      const timeout = new AbortController()
+      $.clock
+        .sleep(delivery.SUBMIT_TIMEOUT_MS, { signal: timeout.signal })
+        .then(() => run($, { type: 'settled', n, outcome: 'unknown', reason: `Claude Code didn't take it within ${delivery.SUBMIT_TIMEOUT_MS / 1000} s` }))
+        .catch(() => {})
+      let settled: DeliveryEvent
+      try {
+        const r = await $.prompt.submit({ text: fx.text, asUser: true })
+        settled = r.drop === undefined ? { type: 'settled', n, outcome: 'entered' } : { type: 'settled', n, outcome: 'dropped', reason: r.drop }
+      } catch (err) {
+        settled = { type: 'settled', n, outcome: 'threw', reason: err instanceof Error ? err.message : String(err) }
+      }
+      timeout.abort()
+      return run($, settled)
     }
-  } finally {
-    for (const fx of act(settled)) {
-      if (fx.type === 'restore') for (const e of entries) await $.fs.write(e.file, JSON.stringify({ text: e.text, at: await $.clock.now() }))
-      if (fx.type === 'toast') $.ui.toast(fx.text)
-    }
+    case 'toast':
+      return $.ui.toast(fx.text)
   }
 }
 
@@ -180,10 +207,10 @@ async function resumeCall($: EngineInterface): Promise<void> {
   } catch {
     return // no call
   }
-  if (act({ type: 'call.start' }).some((fx) => fx.type === 'watch')) wake($)
+  run($, { type: 'call.start' })
 }
 
-/** Keep the band in step with the voice turn, and deliver on a call, until both are off here. */
+/** Keep the band in step with the voice turn, and run grants on a call, until both are off here. */
 function wake($: EngineInterface): void {
   if (timer) return
   tick($, false).catch(() => {})
@@ -194,20 +221,11 @@ function wake($: EngineInterface): void {
 
 let shownSecond = -1 // the call duration on screen
 
-/** One beat: the band, and with `poll`, idle delivery. Both read call.json once. */
+/** One beat: the band, and with `poll`, the server's grant. Both read call.json once. */
 async function tick($: EngineInterface, poll: boolean): Promise<void> {
-  const check = poll && act({ type: 'poll' }).some((fx) => fx.type === 'check')
-  let dir: string | undefined
-  let call: CallHere | null
-  try {
-    dir = await voiceModeDir($)
-    call = dir && calls.call !== 'off' ? await callHere($, dir) : null
-  } catch (err) {
-    if (check) act({ type: 'submit.settled', outcome: 'skipped' })
-    throw err
-  }
-  if (check) deliverInbox($, dir ?? '', call?.owner ?? 'none').catch(() => {})
-  else if (call && calls.call === 'broken') act({ type: 'call.seen', owner: call.owner })
+  const dir = await voiceModeDir($)
+  const call = dir && calls.call !== 'off' ? await callHere($, dir) : null
+  if (poll && dir && calls.call === 'on') check($, dir, call).catch(() => {})
   const now = dir ? await currentMood($, dir, call) : null
   const second = callStartedAt === null ? -1 : Math.max(0, Math.floor(((await $.clock.now()) - callStartedAt) / 1000))
   if (now !== mood || second !== shownSecond) {
@@ -238,22 +256,20 @@ export const register: Register = on => {
     signalled = false
     const r = await next(e)
     const action = (e as { action?: unknown }).action
-    if (action === 'end') act({ type: 'call.end' })
+    if (action === 'end') run($, { type: 'call.end' })
     if (action === 'start' && r.deny === undefined && !r.isError) {
-      act({ type: 'call.start' })
-      wake($)
+      run($, { type: 'call.start' })
       return { ...r, context: [...(r.context ?? []), IDLE_DELIVERY_NOTE] }
     }
     return r
   }).catch(($, e, next) => next(e))
 
-  // Only the main loop's turns count: a subagent's run inside one doesn't change who reads the inbox.
   on('turn.start', ($, e, next) => {
-    if (!e.agentId) act({ type: 'turn.start' })
+    run($, { type: 'turn.start', agentId: e.agentId })
     return next(e)
   })
   on('turn.complete', ($, e, next) => {
-    if (!e.agentId) act({ type: 'turn.complete' })
+    run($, { type: 'turn.complete', agentId: e.agentId })
     return next(e)
   })
 

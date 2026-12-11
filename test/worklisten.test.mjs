@@ -1,4 +1,4 @@
-// Talking to Claude while it works: which speech counts, and the inbox the plugin hook reads.
+// Talking to Claude while it works: which speech counts, and the mailbox the plugin hook reads.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { chmodSync, mkdirSync, mkdtempSync, readdirSync, statSync } from "node:fs";
@@ -7,7 +7,9 @@ import path from "node:path";
 
 process.env.VOICE_MCP_CACHE_DIR = mkdtempSync(path.join(os.tmpdir(), "voice-work-"));
 const { parseInterjection, interjectionNote } = await import("../dist/worklisten.js");
-const { addToInbox, takeInbox, inboxDir, INBOX_MAX_CHARS } = await import("../dist/state/voice-mode.js");
+const { post, take, MAX_CHARS } = await import("../dist/mail/mailroom.js");
+const { mailbox, mailInbox } = await import("../hooks/voice-files.mjs");
+const DIR = path.join(process.env.VOICE_MCP_CACHE_DIR, "voice-mode");
 const { takeInterjections, interjectionReason, STOP_REASON } = await import("../hooks/voice-mode-lib.mjs");
 
 test("only speech that starts with Claude's name is for Claude", () => {
@@ -24,21 +26,30 @@ test("only speech that starts with Claude's name is for Claude", () => {
   assert.equal(parseInterjection(""), null);
 });
 
-test("the inbox hands over what was said, oldest first, once; stale entries are dropped", () => {
+test("a window's mailbox hands over what was said to it, oldest first, once; stale entries are dropped", () => {
   const now = Date.now();
-  addToInbox("use the other branch", now - 2000);
-  addToInbox("and skip the slow tests", now - 1000);
-  addToInbox("something from long ago", now - 60 * 60_000);
-  assert.deepEqual(takeInbox(now).map((e) => e.text), ["use the other branch", "and skip the slow tests"]);
-  assert.deepEqual(takeInbox(now), [], "taken once");
+  post("use the other branch", "s1", now - 2000);
+  post("and skip the slow tests", "s1", now - 1000);
+  post("something from long ago", "s1", now - 60 * 60_000);
+  assert.deepEqual(take("s1", now).map((e) => e.text), ["use the other branch", "and skip the slow tests"]);
+  assert.deepEqual(take("s1", now), [], "taken once");
   assert.match(interjectionNote([{ text: "use main", at: now }, { text: "", at: now }]), /the user said by voice: "use main", then \(only your name/);
   assert.equal(interjectionNote([]), null);
 });
 
-test("the hook only hands interjections to the session that is listening", () => {
-  const dir = path.join(process.env.VOICE_MCP_CACHE_DIR, "voice-mode");
-  addToInbox("use the other branch");
-  assert.deepEqual(takeInterjections(dir, "s1"), [], "no session is marked as listening");
+test("words for no window named yet stay with this server: its own take gets them, in the order said; no hook does", () => {
+  const now = Date.now();
+  post("held here", null, now - 500);
+  post("in the mailbox", "s1", now - 1000);
+  assert.deepEqual(takeInterjections(DIR, "s1"), ["in the mailbox"]);
+  post("in the mailbox", "s1", now - 1000);
+  assert.deepEqual(take("s1", now).map((e) => e.text), ["in the mailbox", "held here"]);
+});
+
+test("the hook takes only its own session's mailbox", () => {
+  post("use the other branch", "s2");
+  assert.deepEqual(takeInterjections(DIR, "s1"), [], "another session's words");
+  assert.deepEqual(takeInterjections(DIR, "s2"), ["use the other branch"]);
   assert.match(interjectionReason(["use main"]), /While you were working, the user said by voice: "use main"/);
 });
 
@@ -63,16 +74,16 @@ test("what the model reads about words said while it worked, word for word", () 
   );
 });
 
-test("the inbox is private to this account, and a runaway transcript is cut short", () => {
-  takeInbox(); // start empty
-  mkdirSync(inboxDir(), { recursive: true });
-  chmodSync(inboxDir(), 0o755); // as an older version left it
-  addToInbox("x".repeat(5000));
-  assert.equal(statSync(inboxDir()).mode & 0o777, 0o700);
-  const [name] = readdirSync(inboxDir());
-  assert.equal(statSync(path.join(inboxDir(), name)).mode & 0o777, 0o600);
-  const [entry] = takeInbox();
-  assert.equal(entry.text, `${"x".repeat(INBOX_MAX_CHARS)}…`);
+test("a mailbox is private to this account, and a runaway transcript is cut short", () => {
+  mkdirSync(mailInbox(DIR, "s3"), { recursive: true });
+  for (const dir of [mailbox(DIR, "s3"), mailInbox(DIR, "s3")]) chmodSync(dir, 0o755); // as the mod's write may leave it
+  post("x".repeat(5000), "s3");
+  assert.equal(statSync(mailbox(DIR, "s3")).mode & 0o777, 0o700);
+  assert.equal(statSync(mailInbox(DIR, "s3")).mode & 0o777, 0o700);
+  const [name] = readdirSync(mailInbox(DIR, "s3"));
+  assert.equal(statSync(path.join(mailInbox(DIR, "s3"), name)).mode & 0o777, 0o600);
+  const [entry] = take("s3");
+  assert.equal(entry.text, `${"x".repeat(MAX_CHARS)}…`);
 });
 
 test("a stop carries its session: ours and unmarked stops are honoured, another window's is ignored", async () => {

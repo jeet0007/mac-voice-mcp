@@ -1,39 +1,67 @@
-// When Voice Buddy hands what the user says on a call to idle Claude: a pure step function that
-// hooks/register.tsx feeds events and whose effects it runs. See docs/specs/voice-buddy.md.
+// Voice Buddy on a call: reports Claude's turn to the server and runs the grants it hands this window.
+// A pure step function that hooks/register.tsx feeds events and whose effects it runs. See docs/specs/voice-buddy.md.
 
-export const initial = { call: "off", mainTurn: false, delivering: false };
+/** How long a submit may take before its words go back to the server, marked may-repeat. */
+export const SUBMIT_TIMEOUT_MS = 30_000;
+
+export const initial = { call: "off", epoch: null, mainTurn: false, job: null, done: 0, outcome: null, seq: 0 };
 
 const none = (state) => ({ state, effects: [] });
-const released = (state) => ({ ...state, delivering: false });
+
+/** The whole report the server reads from buddy.json, numbered past every earlier one. */
+function report(state, at = 0, effects = []) {
+  if (state.call !== "on" || state.epoch === null) return { state, effects };
+  const s = { ...state, seq: Math.max(at, state.seq + 1) };
+  const r = { epoch: s.epoch, seq: s.seq, turn: s.mainTurn ? "busy" : "idle", taking: s.job?.n ?? null, done: s.done, outcome: s.outcome };
+  return { state: s, effects: [{ type: "report", report: r }, ...effects] };
+}
 
 export function step(state, event) {
   switch (event.type) {
     case "call.start":
-      return { state: { ...state, call: "unbound" }, effects: [{ type: "watch" }] };
+      return { state: { ...state, call: "on", epoch: null }, effects: [{ type: "watch" }] };
     case "call.end":
-      return none({ ...state, call: "off" });
+      return none({ ...state, call: "off", epoch: null });
     case "turn.start":
-      return none({ ...state, mainTurn: true });
     case "turn.complete":
-      return none({ ...state, mainTurn: false });
-    case "poll":
-      if (state.call === "off" || state.call === "broken" || state.mainTurn || state.delivering) return none(state);
-      // Taken before the shell's first await, so a poll that starts while this one waits on the disk skips.
-      return { state: { ...state, delivering: true }, effects: [{ type: "check" }] };
-    case "call.seen":
-      if (state.call === "broken" && (event.owner === "none" || event.owner === "other")) return none({ ...state, call: "off" });
-      if (!state.delivering) return none(state);
-      if (state.call === "off" || event.owner === "none" || event.owner === "other") return none({ ...released(state), call: "off" });
-      if (event.owner === "unbound") return none({ ...released(state), call: "unbound" });
-      return { state: { ...state, call: "mine" }, effects: [{ type: "submit" }] };
-    case "submit.settled":
-      if (event.outcome === "ok" || event.outcome === "skipped") return none(released(state));
-      return {
-        state: { ...released(state), call: state.call === "off" ? "off" : "broken" },
-        effects: [
-          { type: "restore" },
-          { type: "toast", text: `voice-buddy can't pass on what you say while Claude is idle (${event.reason}); Claude hears it at its next tool call or listen` },
-        ],
-      };
+      // Only the main loop's turns count: a subagent's run inside one doesn't change who hears the user.
+      return event.agentId ? none(state) : report({ ...state, mainTurn: event.type === "turn.start" });
+    case "seen":
+      return seen(state, event);
+    case "confirmed": {
+      const job = state.job;
+      if (!job) return none(state);
+      if (event.ok) return { state, effects: [{ type: "submit", n: job.n, text: job.text }] };
+      return report({ ...state, job: null, done: job.n, outcome: "withdrawn" });
+    }
+    case "settled": {
+      const job = state.job;
+      if (job?.n !== event.n) return none(state);
+      if (job.epoch !== state.epoch) return none({ ...state, job: null });
+      const toast = event.outcome === "entered" ? [] : [{ type: "toast", text: `voice-buddy couldn't hand what you said to Claude (${event.reason})` }];
+      const r = report({ ...state, job: null, done: job.n, outcome: event.outcome });
+      return { state: r.state, effects: [...r.effects, ...toast] };
+    }
   }
+}
+
+function seen(state, { at, call, grant, last }) {
+  if (state.call !== "on") return none(state);
+  if (!call || call.owner === "other") return none({ ...state, call: "off", epoch: null });
+  if (call.owner === "unbound") return none(state);
+  let r = { state, effects: [] };
+  if (state.epoch !== call.epoch) {
+    const prior = last?.epoch === call.epoch ? last : null;
+    // A grant it was taking before a reload: it may have been submitted, so never again; the server decides.
+    const lost = !state.job && prior?.taking != null && prior.taking > prior.done ? prior.taking : null;
+    const done = lost ?? prior?.done ?? 0;
+    const outcome = lost ? "unknown" : (prior?.outcome ?? null);
+    r = report({ ...state, epoch: call.epoch, done, outcome, seq: Math.max(state.seq, prior?.seq ?? 0) }, at);
+  }
+  const s = r.state;
+  if (!grant || grant.epoch !== s.epoch || grant.n <= s.done || s.job) return r;
+  const after = s.mainTurn
+    ? report({ ...s, done: grant.n, outcome: "busy" })
+    : report({ ...s, job: { n: grant.n, text: grant.text, epoch: s.epoch } }, 0, [{ type: "confirm", n: grant.n }]);
+  return { state: after.state, effects: [...r.effects, ...after.effects] };
 }

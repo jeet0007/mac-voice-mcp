@@ -11,7 +11,8 @@ import { prepareSpeech } from "./speech-text.js";
 import { speak } from "./speech/replies.js";
 import type { Spoken } from "./speech/synthesize.js";
 import { findWhisperCli, findWhisperServer, prewarm, STT_MISSING, transcribeBuffer } from "./stt.js";
-import { showPhase, stopRequestedSince, takeInbox } from "./state/voice-mode.js";
+import { take } from "./mail/mailroom.js";
+import { showPhase, stopRequestedSince } from "./state/voice-mode.js";
 import { interjectionNote, workListener } from "./worklisten.js";
 
 export interface VoiceResult {
@@ -118,7 +119,7 @@ export async function speakAndListen(textToSpeak: string, opts: SpeakOptions = {
   };
   const wasListening = workListener.running;
   await workListener.stop();
-  const waiting = interjectionNote(takeInbox());
+  const waiting = interjectionNote(take());
   const listen = opts.listen !== false;
   const requested = opts.listenSeconds ?? DEFAULT_LISTEN_SECONDS;
   const seconds = Math.min(MAX_LISTEN_SECONDS, Math.max(1, Number.isFinite(requested) ? requested : DEFAULT_LISTEN_SECONDS));

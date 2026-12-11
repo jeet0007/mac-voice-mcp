@@ -1,13 +1,11 @@
 // The voice-mode state folder the server shares with the plugin hook and Voice Buddy. See docs/specs/voice-mode.md.
-import { chmodSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
-import path from "node:path";
+import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import * as files from "../../hooks/voice-files.mjs";
 import { CONFIG } from "../config.js";
 
 export { cacheRoot, isAlive, readJson } from "../../hooks/voice-files.mjs";
 
 export const voiceModeDir = () => files.voiceModeDir(CONFIG.cacheDir);
-export const inboxDir = () => files.inboxDir(voiceModeDir());
 export const stopFile = (root = CONFIG.cacheDir) => files.stopFile(files.voiceModeDir(root));
 
 export const callFile = () => files.callFile(voiceModeDir());
@@ -19,6 +17,8 @@ let ownSession: string | null = null;
 export const setOwnSession = (session: unknown): void => {
   if (typeof session === "string" && session) ownSession = session;
 };
+/** This server's window, once the hook has named it (in call.json or listening.state). */
+export const ownSessionId = (): string | null => ownSession;
 
 export function stopRequestedSince(since: number, mine: string | null = ownSession): boolean {
   const stop = files.readJson(stopFile()) as { at?: unknown; session?: unknown } | null;
@@ -40,22 +40,6 @@ export function showPhase(phase: string | null): void {
     // the band is optional
   }
 }
-
-export const INBOX_MAX_CHARS = 1000;
-
-export type InboxEntry = files.InboxEntry;
-
-export function addToInbox(text: string, now = Date.now()): void {
-  // private: only the user's account can list or read what they said
-  mkdirSync(inboxDir(), { recursive: true, mode: 0o700 });
-  chmodSync(inboxDir(), 0o700); // also when an older version created it
-  const kept = text.length > INBOX_MAX_CHARS ? `${text.slice(0, INBOX_MAX_CHARS)}…` : text;
-  // the name never comes from the text
-  const file = path.join(inboxDir(), `${now}-${Math.random().toString(36).slice(2, 8)}.json`);
-  writeFileSync(file, JSON.stringify({ text: kept, at: now } satisfies InboxEntry), { mode: 0o600, flag: "wx" });
-}
-
-export const takeInbox = (now = Date.now()): InboxEntry[] => files.takeInbox(voiceModeDir(), now);
 
 export function readListening(): { at: number; session?: unknown } | null {
   const mark = files.readJson(files.listeningFile(voiceModeDir())) as { at?: unknown; session?: unknown } | null;

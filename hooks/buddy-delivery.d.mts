@@ -1,31 +1,51 @@
-/** Whose call call.json names: this window's, another's, one no window is named for yet, or none. */
-export type CallOwner = "mine" | "other" | "unbound" | "none";
+/** What Voice Buddy writes to its window's buddy.json for the server (src/mail/types.ts reads it). */
+export interface Report {
+  epoch: number;
+  seq: number;
+  turn: "idle" | "busy";
+  /** The grant it is submitting now. */
+  taking: number | null;
+  /** The last grant it finished, and how. */
+  done: number;
+  outcome: Outcome | null;
+}
+export type Outcome = "entered" | "busy" | "dropped" | "threw" | "withdrawn" | "unknown";
+
+/** What the server wrote to grant.json: words for this window's Claude. */
+export interface Grant {
+  epoch: number;
+  n: number;
+  text: string;
+}
 
 export interface DeliveryState {
-  /** off; unbound: on, call.json not yet seen naming this window; mine; broken: a submit failed on this call. */
-  readonly call: "off" | "unbound" | "mine" | "broken";
-  /** Claude's main loop is in a turn: its tool calls and the hook deliver the inbox then. */
+  readonly call: "off" | "on";
+  /** The call's startedAt, once a poll saw call.json name this window. */
+  readonly epoch: number | null;
+  /** Claude's main loop is in a turn: its tool calls and the hook deliver then. */
   readonly mainTurn: boolean;
-  /** One check-and-submit at a time. */
-  readonly delivering: boolean;
+  readonly job: { readonly n: number; readonly text: string; readonly epoch: number } | null;
+  readonly done: number;
+  readonly outcome: Outcome | null;
+  readonly seq: number;
 }
 
 export type DeliveryEvent =
   | { type: "call.start" }
   | { type: "call.end" }
-  | { type: "turn.start" }
-  | { type: "turn.complete" }
-  | { type: "poll" }
-  | { type: "call.seen"; owner: CallOwner }
-  | { type: "submit.settled"; outcome: "ok" | "skipped" }
-  | { type: "submit.settled"; outcome: "dropped" | "threw"; reason: string };
+  | { type: "turn.start" | "turn.complete"; agentId?: string }
+  | { type: "seen"; at: number; call: { epoch: number; owner: "mine" | "other" | "unbound" } | null; grant: Grant | null; last: Report | null }
+  | { type: "confirmed"; ok: boolean }
+  | { type: "settled"; n: number; outcome: "entered" }
+  | { type: "settled"; n: number; outcome: "dropped" | "threw" | "unknown"; reason: string };
 
 export type DeliveryEffect =
   | { type: "watch" }
-  | { type: "check" }
-  | { type: "submit" }
-  | { type: "restore" }
+  | { type: "report"; report: Report }
+  | { type: "confirm"; n: number }
+  | { type: "submit"; n: number; text: string }
   | { type: "toast"; text: string };
 
+export const SUBMIT_TIMEOUT_MS: number;
 export const initial: DeliveryState;
 export function step(state: DeliveryState, event: DeliveryEvent): { state: DeliveryState; effects: DeliveryEffect[] };
