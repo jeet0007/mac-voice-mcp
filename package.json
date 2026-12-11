@@ -13,6 +13,7 @@
     "dist",
     "hooks/voice-files.mjs",
     "hooks/voice-paths.mjs",
+    "hooks/voice-shapes.mjs",
     "hooks/voice-texts.mjs",
     "native",
     "examples",

@@ -6,7 +6,7 @@ import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
-import { buddyFile, cacheRoot, callFile, grantFile, listeningFile, mailbox, mailInbox, muteFile, permissionFile, phaseFile, stopFile, voiceModeDir } from "../hooks/voice-files.mjs";
+import { cacheRoot, callFile, listeningFile, mailbox, mailInbox, muteFile, permissionFile, phaseFile, stopFile, voiceModeDir } from "../hooks/voice-files.mjs";
 import * as paths from "../hooks/voice-paths.mjs";
 import { handle, heardUser, NOT_HEARD_PREFIXES, STOP_REASON } from "../hooks/voice-mode-lib.mjs";
 
@@ -198,11 +198,7 @@ test("the server, the hook and Voice Buddy resolve the same voice-mode files", (
     [listeningFile, callFile, muteFile, permissionFile, stopFile, phaseFile].map((f) => f("/d")),
     ["/d/listening.state", "/d/call.json", "/d/mute", "/d/permission", "/d/stop", "/d/phase.json"],
   );
-  // test/voice-buddy.test.tsx reads and writes the same two mailbox files.
-  assert.deepEqual(
-    [mailbox, mailInbox, grantFile, buddyFile].map((f) => f("/d", "a/b.c")),
-    ["/d/sessions/a_b_c", "/d/sessions/a_b_c/inbox", "/d/sessions/a_b_c/grant.json", "/d/sessions/a_b_c/buddy.json"],
-  );
+  assert.deepEqual([mailbox, mailInbox].map((f) => f("/d", "a/b.c")), ["/d/sessions/a_b_c", "/d/sessions/a_b_c/inbox"]);
 });
 
 // --- Talking while Claude works --------------------------------------------------------------

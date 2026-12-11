@@ -23,5 +23,6 @@ export const sessionName = (session) => String(session).replace(/[^A-Za-z0-9_-]/
 /** One window's mailbox: only the server writes words into it. See docs/specs/mailboxes.md. */
 export const mailbox = (dir, session) => `${dir}/sessions/${sessionName(session)}`;
 export const mailInbox = (dir, session) => `${mailbox(dir, session)}/inbox`;
-export const grantFile = (dir, session) => `${mailbox(dir, session)}/grant.json`;
-export const buddyFile = (dir, session) => `${mailbox(dir, session)}/buddy.json`;
+/** Voice Buddy's claim on a mailbox entry: `<entry>.json` + this. Only this window's Voice Buddy uses it. */
+export const BUDDY_CLAIM = ".buddy-claim";
+export const INBOX_MAX_AGE_MS = 15 * 60_000;

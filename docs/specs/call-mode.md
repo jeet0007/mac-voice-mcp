@@ -175,7 +175,7 @@ Knobs and defaults are in [configuration](../configuration.md).
 - `held` and `speaking` carry `owesReply`: the user's words reached Claude meanwhile, so Claude is thinking
   once the says have played.
 - `missed`: things the user said that speech to text failed on, since the last one it heard.
-- `undelivered`: words wait (in the server, the holder's mailbox or a grant) that nobody has handed to Claude yet.
+- `undelivered`: words wait (in the server, or in the holder's mailbox, claimed or not) that nobody has handed to Claude yet.
 
 An `Interruption` is the user talking over a reply, until their words stop it or it plays on as before. It
 holds `at` (when it began), `pending` (its utterances still being transcribed), `filler` (one of them was
@@ -312,11 +312,9 @@ A poll every 250 ms (`WATCH_MS`) checks the world outside the engine.
   call ends with `session-ended`. The `session` the hook adds is recorded as this window's own, so another
   window's typing cannot stop the call.
 - **Permission notice.** If the permission file exists, the shell removes it and says `PERMISSION_NOTICE`.
-- **Mail.** The shell hands the session `call.json` names and that window's Voice Buddy report to the mail
-  broker, which addresses waiting words and grants them ([mailboxes.md](mailboxes.md)). While words wait it
-  wakes any `listen`. When nothing waits and the engine has words undelivered, it sends `inbox.drained`.
-- **Delivery failed.** After Voice Buddy's second failed submit on a call, the call says
-  `DELIVERY_FAILED_NOTICE` once.
+- **Mail.** The shell tells the mailroom which session `call.json` names, and words go to that window's
+  mailbox ([mailboxes.md](mailboxes.md)). While words wait it wakes any `listen`. When nothing waits and the
+  engine has words undelivered, it sends `inbox.drained`.
 
 ### Say
 
@@ -345,7 +343,7 @@ future `/issue`: `{ at, error, failures, model, version, platform }`.
 The call ends when the user says a hang-up phrase, when Claude calls `call end`, after
 `VOICE_MCP_CALL_IDLE_MINUTES` without a word either way (fractions work; the tests use seconds), when
 call.json disappears, when the recorder fails, or at shutdown. Teardown runs synchronously, so a shutdown
-that exits right after leaves nothing behind. It aborts the loop, discards undelivered words and any open grant, removes call.json and
+that exits right after leaves nothing behind. It aborts the loop, discards undelivered words, removes call.json and
 the mute and levels files, stops the bubble and clears the phase. It stops the recorder at once; the mic is
 given back once the recorder has exited, and the next `start` waits for that. `endedBecause` tells a later
 `listen` or `say` why: "the user hung up", "nobody said anything for N minutes", or the reason given to

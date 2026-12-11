@@ -1,7 +1,7 @@
 // Voice Buddy's idle delivery on a call: the pure step function behind hooks/register.tsx.
 import assert from "node:assert/strict";
 import test from "node:test";
-import { EFFECT_STRINGS, EVENT_STRINGS, TRACE_FIELDS, initial, step, trace } from "../hooks/buddy-delivery.mjs";
+import { MAX_FAILURES, initial, step } from "../hooks/buddy-delivery.mjs";
 
 /** The state after `events`, and the effects of the last one. */
 function run(...events) {
@@ -12,131 +12,86 @@ function run(...events) {
 }
 const EPOCH = 1_000_000;
 const START = { type: "call.start" };
-const mine = (grant = null, last = null) => ({ type: "seen", at: 5_000_000, call: { epoch: EPOCH, owner: "mine" }, grant, last });
-const grant = (n, text = "use main", epoch = EPOCH) => ({ epoch, n, text });
-const report = (seq, fields = {}) => ({ type: "report", report: { epoch: EPOCH, seq, turn: "idle", taking: null, done: 0, outcome: null, ...fields } });
-const ON = [START, mine()];
+const mine = (waiting = false, startedAt = EPOCH) => ({ type: "seen", call: { startedAt, owner: "mine" }, waiting });
+const settled = (n, outcome, reason) => ({ type: "settled", n, outcome, ...(reason && { reason }) });
+const CLAIMING = [START, mine(true)];
 
 test("a call start watches; with no call on, a look at call.json changes nothing", () => {
   assert.deepEqual(run(START).effects, [{ type: "watch" }]);
-  assert.deepEqual(run(mine(grant(1))), { state: initial, effects: [] });
-  assert.deepEqual(run(START, { type: "call.end" }, mine(grant(1))).effects, []);
+  assert.deepEqual(run(mine(true)).effects, []);
 });
 
-test("seeing this window's call reports Claude's turn to the server, sequenced past any earlier report", () => {
-  assert.deepEqual(run(...ON).effects, [report(5_000_000)]);
-  assert.deepEqual(run(START, { type: "turn.start" }, mine()).effects, [report(5_000_000, { turn: "busy" })]);
-  assert.deepEqual(run(...ON, { type: "turn.start" }).effects, [report(5_000_001, { turn: "busy" })], "every turn edge");
-  assert.deepEqual(run(...ON, { type: "turn.start", agentId: "sub" }).effects, [], "a subagent's turn is not Claude's");
-  const reloaded = run(START, mine(null, { epoch: EPOCH, seq: 6_000_000, turn: "busy", taking: null, done: 4, outcome: "entered" }));
-  assert.deepEqual(reloaded.effects, [report(6_000_001, { done: 4, outcome: "entered" })], "after a reload: carries on from its own last report");
+test("words waiting in this window's mailbox while Claude is idle are claimed, one job at a time", () => {
+  assert.deepEqual(run(...CLAIMING).effects, [{ type: "claim", n: 1 }]);
+  assert.deepEqual(run(...CLAIMING, mine(true)).effects, [], "a second beat while claiming claims nothing");
+  assert.deepEqual(run(START, mine(false)).effects, [], "an empty mailbox: nothing to claim");
+});
+
+test("during a main turn nothing is claimed (the hook delivers then); a subagent's turn doesn't count", () => {
+  assert.deepEqual(run(START, { type: "turn.start" }, mine(true)).effects, []);
+  assert.deepEqual(run(START, { type: "turn.start" }, { type: "turn.complete" }, mine(true)).effects, [{ type: "claim", n: 1 }]);
+  assert.deepEqual(run(START, { type: "turn.start", agentId: "sub" }, mine(true)).effects, [{ type: "claim", n: 1 }]);
 });
 
 test("another window's call, or none, turns delivery off; a call no window is named for yet waits", () => {
-  for (const call of [null, { epoch: EPOCH, owner: "other" }]) {
-    const r = run(START, { type: "seen", at: 1, call, grant: null, last: null });
-    assert.deepEqual(r, { state: initial, effects: [] }, JSON.stringify(call));
-  }
-  assert.deepEqual(run(START, { type: "seen", at: 1, call: { epoch: EPOCH, owner: "unbound" }, grant: null, last: null }).effects, []);
+  assert.equal(run(START, { type: "seen", call: { startedAt: 0, owner: "other" }, waiting: true }).state.call, "off");
+  assert.equal(run(START, { type: "seen", call: null, waiting: false }).state.call, "off");
+  const unbound = run(START, { type: "seen", call: { startedAt: EPOCH, owner: "unbound" }, waiting: true });
+  assert.deepEqual([unbound.state.call, unbound.effects], ["on", []]);
 });
 
-test("a grant while Claude is idle: report taking it first, then confirm it is still ours, then submit", () => {
-  const taking = run(...ON, mine(grant(1)));
-  assert.deepEqual(taking.effects, [report(5_000_001, { taking: 1 }), { type: "confirm", n: 1 }]);
-  assert.deepEqual(run(...ON, mine(grant(1)), { type: "confirmed", ok: true }).effects, [{ type: "submit", n: 1, text: "use main" }]);
-  const entered = run(...ON, mine(grant(1)), { type: "confirmed", ok: true }, { type: "settled", n: 1, outcome: "entered" });
-  assert.deepEqual(entered.effects, [report(5_000_002, { done: 1, outcome: "entered" })]);
+test("handed over: the claimed files are removed; the next words are job 2", () => {
+  assert.deepEqual(run(...CLAIMING, settled(1, "entered")).effects, [{ type: "finish", n: 1 }]);
+  assert.deepEqual(run(...CLAIMING, settled(1, "entered"), mine(true)).effects, [{ type: "claim", n: 2 }]);
 });
 
-test("the same grant seen by two overlapping polls is submitted once", () => {
-  assert.deepEqual(run(...ON, mine(grant(1)), mine(grant(1))).effects, []);
-  assert.deepEqual(run(...ON, mine(grant(1)), { type: "confirmed", ok: true }, { type: "settled", n: 1, outcome: "entered" }, mine(grant(1))).effects, [], "already done");
+test("nothing claimed (the hook took the words first) ends the job with nothing to do", () => {
+  assert.deepEqual(run(...CLAIMING, settled(1, "empty")).effects, []);
+  assert.equal(run(...CLAIMING, settled(1, "empty")).state.job, null);
 });
 
-test("a grant seen during a main turn goes back to the server for the hook", () => {
-  assert.deepEqual(run(...ON, { type: "turn.start" }, mine(grant(1))).effects, [report(5_000_002, { turn: "busy", done: 1, outcome: "busy" })]);
+test("the call moved away between the claim and the submit: the words go back, unmarked", () => {
+  assert.deepEqual(run(...CLAIMING, settled(1, "moved")).effects, [{ type: "putBack", n: 1, mayRepeat: false }]);
 });
 
-test("a grant withdrawn, or a call moved, between reading it and submitting is reported withdrawn and not submitted", () => {
-  assert.deepEqual(run(...ON, mine(grant(1)), { type: "confirmed", ok: false }).effects, [report(5_000_002, { done: 1, outcome: "withdrawn" })]);
+test("a dropped or failed submit puts the words back with a toast; after MAX_FAILURES failures idle delivery stops for the call", () => {
+  assert.equal(MAX_FAILURES, 2);
+  const once = run(...CLAIMING, settled(1, "dropped", "a turn is running"));
+  assert.deepEqual(once.effects, [
+    { type: "putBack", n: 1, mayRepeat: false },
+    { type: "toast", text: "voice-buddy couldn't hand what you said to Claude (a turn is running)" },
+  ]);
+  const twice = [...CLAIMING, settled(1, "dropped", "a turn is running"), mine(true), settled(2, "threw", "boom")];
+  assert.deepEqual(run(...CLAIMING, settled(1, "dropped", "x"), mine(true)).effects, [{ type: "claim", n: 2 }], "tried once more");
+  assert.deepEqual(run(...twice).effects, [
+    { type: "putBack", n: 2, mayRepeat: false },
+    { type: "toast", text: "voice-buddy couldn't hand what you said to Claude (boom). Claude gets it at its next tool call or listen." },
+  ]);
+  assert.deepEqual(run(...twice, mine(true)).effects, [], "no more claims this call");
+  assert.deepEqual(run(...twice, START, mine(true)).effects.at(-1), { type: "claim", n: 3 }, "a new call tries again");
 });
 
-test("a grant from an earlier call (a stale epoch) is ignored", () => {
-  assert.deepEqual(run(...ON, mine(grant(1, "old words", EPOCH - 1))).effects, []);
+test("a submit that didn't settle in time goes back marked may-repeat; its late answer changes nothing", () => {
+  const timedOut = [...CLAIMING, settled(1, "unknown", "Claude Code didn't take it within 30 s")];
+  assert.deepEqual(run(...timedOut).effects, [
+    { type: "putBack", n: 1, mayRepeat: true },
+    { type: "toast", text: "voice-buddy couldn't hand what you said to Claude (Claude Code didn't take it within 30 s)" },
+  ]);
+  assert.deepEqual(run(...timedOut, settled(1, "entered")).effects, []);
+  assert.deepEqual(run(...timedOut, mine(true), settled(1, "entered")).state.job, { n: 2, callStartedAt: EPOCH }, "job 2 is untouched");
 });
 
-test("a dropped or failed submit is reported for the server to retry, with one toast", () => {
-  for (const outcome of ["dropped", "threw"]) {
-    const r = run(...ON, mine(grant(1)), { type: "confirmed", ok: true }, { type: "settled", n: 1, outcome, reason: "a turn is running" });
-    assert.deepEqual(r.effects, [report(5_000_002, { done: 1, outcome }), { type: "toast", text: "voice-buddy couldn't hand what you said to Claude (a turn is running)" }], outcome);
-  }
+test("a job from an earlier call that fails is discarded, not put back into the next call's mailbox", () => {
+  const next = [...CLAIMING, { type: "call.end" }, START, mine(false, EPOCH + 1)];
+  assert.deepEqual(run(...next, settled(1, "threw", "x")).effects, [{ type: "finish", n: 1 }]);
 });
 
-test("a new call (another epoch) starts counting grants again", () => {
-  const next = { type: "seen", at: 7_000_000, call: { epoch: EPOCH + 1, owner: "mine" }, grant: null, last: null };
-  const r = run(...ON, mine(grant(3)), { type: "confirmed", ok: true }, { type: "settled", n: 3, outcome: "entered" }, START, next);
-  assert.deepEqual(r.effects, [{ type: "report", report: { epoch: EPOCH + 1, seq: 7_000_000, turn: "idle", taking: null, done: 0, outcome: null } }]);
-});
-
-test("after a failed submit, a call that ended or moved away turns delivery off", () => {
-  const failed = [...ON, mine(grant(1)), { type: "confirmed", ok: true }, { type: "settled", n: 1, outcome: "threw", reason: "x" }];
-  for (const call of [null, { epoch: EPOCH, owner: "other" }]) {
-    assert.deepEqual(run(...failed, { type: "seen", at: 1, call, grant: null, last: null }).state.call, "off", JSON.stringify(call));
-  }
-});
-
-test("after a reload mid-take the grant it was taking is never submitted again: reported unknown for the server", () => {
-  const reloaded = run(START, mine(grant(1), report(4, { taking: 1 }).report));
-  assert.deepEqual(reloaded.effects, [report(5_000_000, { done: 1, outcome: "unknown" })]);
-  assert.deepEqual(run(START, mine(grant(1), report(4, { taking: 1 }).report), mine(grant(1))).effects, [], "and not on later beats");
-  const finished = run(START, mine(grant(2), report(4, { taking: 1, done: 1, outcome: "entered" }).report));
-  assert.deepEqual(finished.effects.at(-1), { type: "confirm", n: 2 }, "a newer grant still runs");
-});
-
-test("a settle for a job already settled (a submit that resolved after its timeout) changes nothing", () => {
-  const timedOut = [...ON, mine(grant(1)), { type: "confirmed", ok: true }, { type: "settled", n: 1, outcome: "unknown", reason: "x" }];
-  assert.deepEqual(run(...timedOut).effects[0], report(5_000_002, { done: 1, outcome: "unknown" }));
-  assert.deepEqual(run(...timedOut, mine(grant(2)), { type: "settled", n: 1, outcome: "entered" }).state.job?.n, 2, "grant 2's job is untouched");
-});
-
-test("a traced step holds no words: a grant, its submit and a failed submit's toast, as enums and numbers", () => {
-  const steps = [];
-  let state = initial;
-  const SAID = "use the other branch";
-  for (const event of [
-    START,
-    mine(),
-    { type: "turn.start", agentId: "sub" },
-    mine(grant(1, SAID)),
-    { type: "confirmed", ok: true },
-    { type: "settled", n: 1, outcome: "threw", reason: `could not submit ${SAID}` },
-    { type: "turn.complete" },
-    { type: "call.end" },
-  ]) {
-    const r = step(state, event);
-    steps.push(trace(event, r.effects));
-    state = r.state;
-  }
-  assert.deepEqual(steps[3], {
-    event: { type: "seen", owner: "mine", epoch: EPOCH, grant: 1 },
-    effects: [{ type: "report", seq: 5_000_001, turn: "idle", taking: 1, done: 0, outcome: null }, { type: "confirm", n: 1 }],
-  });
-  assert.deepEqual(steps[4], { event: { type: "confirmed", ok: true }, effects: [{ type: "submit", n: 1 }] });
-  assert.deepEqual(steps[5].event, { type: "settled", outcome: "threw" });
-  assert.equal(steps[5].effects[0].outcome, "threw", "the settle reached the job");
-  assert.deepEqual(steps[2].event, { type: "turn.start", subagent: true });
-  assert.doesNotMatch(JSON.stringify(steps), /branch|sub"/);
-  // The server's allowlist is built from the tables: every string traced must be in them, every field listed.
-  for (const [table, rows] of [
-    [EVENT_STRINGS, steps.map((s) => s.event)],
-    [EFFECT_STRINGS, steps.flatMap((s) => s.effects)],
-  ]) {
-    for (const row of rows) {
-      assert.ok(row.type in table, `${row.type} has a table entry`);
-      for (const [k, v] of Object.entries(row)) {
-        assert.ok(TRACE_FIELDS.includes(k), `${k} is a traced field`);
-        if (k !== "type" && typeof v === "string") assert.ok(table[row.type][k]?.includes(v), `${row.type}.${k} allows ${v}`);
-      }
-    }
+test("a hang-up or a move while a submit is in flight never deletes the words: the outcome decides", () => {
+  const other = { type: "seen", call: { startedAt: 0, owner: "other" }, waiting: false };
+  for (const gone of [{ type: "call.end" }, other]) {
+    assert.deepEqual(run(...CLAIMING, gone, settled(1, "dropped", "x")).effects[0], { type: "putBack", n: 1, mayRepeat: false }, gone.type);
+    assert.deepEqual(run(...CLAIMING, gone, settled(1, "moved")).effects, [{ type: "putBack", n: 1, mayRepeat: false }], gone.type);
+    assert.deepEqual(run(...CLAIMING, gone, settled(1, "unknown", "x")).effects[0], { type: "putBack", n: 1, mayRepeat: true }, gone.type);
+    assert.deepEqual(run(...CLAIMING, gone, settled(1, "entered")).effects, [{ type: "finish", n: 1 }], gone.type);
   }
 });

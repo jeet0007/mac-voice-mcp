@@ -27,13 +27,3 @@ test("nothing outside src/audio/ imports its backends: only audio/device.ts", ()
   const offenders = files.flatMap((f) => internalImports(f).map((p) => `${path.relative(SRC, f)} imports ${path.relative(SRC, p)}`));
   assert.deepEqual(offenders, [], "go through src/audio/device.ts instead");
 });
-
-
-test("the mail broker is pure: it imports only its own types, and reads no clock, timer, file or process", () => {
-  for (const file of ["broker.ts", "types.ts"]) {
-    const code = readFileSync(path.join(SRC, "mail", file), "utf8").replace(/\/\*[\s\S]*?\*\/|\/\/.*$/gm, "");
-    const imports = [...code.matchAll(/(?:from|import)\s*\(?\s*["']([^"']+)["']/g)].map((m) => m[1]);
-    assert.deepEqual(imports.filter((s) => s !== "./types.js"), [], `${file} imports from outside the broker`);
-    assert.deepEqual(code.match(/\b(?:Date|performance|setTimeout|setInterval|setImmediate|process|require|globalThis|fetch)\b/g), null, `${file} reaches outside`);
-  }
-});
