@@ -3,6 +3,7 @@ import type { EngineInterface, Register, Timer } from 'claude-code'
 import * as delivery from './buddy-delivery.mjs'
 import type { DeliveryEffect, DeliveryEvent } from './buddy-delivery.mjs'
 import * as paths from './voice-paths.mjs'
+import { parseCall, parseEntry, type CallMark, type Entry } from './voice-shapes.mjs'
 import { IDLE_DELIVERY_NOTE, MAY_REPEAT_NOTE } from './voice-texts.mjs'
 import { CALL, SPEAK } from './voice-tools.mjs'
 
@@ -104,15 +105,10 @@ type CallHere = { owner: 'other' | 'none' } | { owner: 'mine' | 'unbound'; start
 
 /** Whose call is on: this window's, another window's, or one the hook hasn't named a window for yet. */
 async function callHere($: EngineInterface, dir: string): Promise<CallHere> {
-  let call: { session?: unknown; startedAt?: unknown }
-  try {
-    call = JSON.parse(await $.fs.read(paths.callFile(dir)))
-  } catch {
-    return { owner: 'none' }
-  }
-  const startedAt = typeof call.startedAt === 'number' ? call.startedAt : null
-  if (typeof call.session !== 'string') return { owner: 'unbound', startedAt }
-  return call.session === (await $.session.id()) ? { owner: 'mine', startedAt } : { owner: 'other' }
+  const call = await readCall($, dir)
+  if (!call) return { owner: 'none' }
+  if (call.session === null) return { owner: 'unbound', startedAt: call.startedAt }
+  return call.session === (await $.session.id()) ? { owner: 'mine', startedAt: call.startedAt } : { owner: 'other' }
 }
 
 /** 0:42, 12:05 */
@@ -138,13 +134,15 @@ async function currentMood($: EngineInterface, dir: string, call: CallHere | nul
   return (await listeningHere($, dir)) ? 'standby' : null
 }
 
-async function readJson<T>($: EngineInterface, file: string): Promise<T | null> {
+async function readJson($: EngineInterface, file: string): Promise<unknown> {
   try {
-    return JSON.parse(await $.fs.read(file)) as T
+    return JSON.parse(await $.fs.read(file))
   } catch {
-    return null // missing, or half-written: no news this beat
+    return null
   }
 }
+
+const readCall = async ($: EngineInterface, dir: string): Promise<CallMark | null> => parseCall(await readJson($, paths.callFile(dir)))
 
 async function inbox($: EngineInterface, dir: string): Promise<{ dir: string; names: string[] }> {
   const at = paths.mailInbox(dir, await $.session.id())
@@ -158,16 +156,16 @@ async function inbox($: EngineInterface, dir: string): Promise<{ dir: string; na
 async function check($: EngineInterface, dir: string, call: CallHere | null): Promise<void> {
   if (call?.owner !== 'mine' || call.startedAt === null) {
     const owner = call?.owner === 'mine' ? 'unbound' : call?.owner
-    run($, { type: 'seen', call: owner && owner !== 'none' ? { epoch: 0, owner } : null, waiting: false })
+    run($, { type: 'seen', call: owner && owner !== 'none' ? { startedAt: 0, owner } : null, waiting: false })
     return
   }
   const waiting = (await canClaim($, dir)) && (await inbox($, dir)).names.some(n => n.endsWith('.json'))
-  run($, { type: 'seen', call: { epoch: call.startedAt, owner: 'mine' }, waiting })
+  run($, { type: 'seen', call: { startedAt: call.startedAt, owner: 'mine' }, waiting })
 }
 
 async function stillMine($: EngineInterface, dir: string): Promise<boolean> {
-  const call = await readJson<{ session?: unknown; startedAt?: unknown }>($, paths.callFile(dir))
-  return call?.session === (await $.session.id()) && call.startedAt === calls.epoch
+  const call = await readCall($, dir)
+  return call?.session === (await $.session.id()) && call.startedAt === calls.callStartedAt
 }
 
 async function deliver($: EngineInterface, n: number): Promise<DeliveryEvent> {
@@ -176,7 +174,7 @@ async function deliver($: EngineInterface, n: number): Promise<DeliveryEvent> {
   if (!dir) return { type: 'settled', n, outcome: 'empty' }
   const box = await inbox($, dir)
   const now = await $.clock.now()
-  const said: Array<{ text: string; at: number }> = []
+  const said: Entry[] = []
   for (const name of box.names.filter(f => f.endsWith('.json'))) {
     const file = `${box.dir}/${name}${paths.BUDDY_CLAIM}`
     try {
@@ -184,25 +182,26 @@ async function deliver($: EngineInterface, n: number): Promise<DeliveryEvent> {
     } catch {
       continue
     }
-    const entry = await readJson<{ text?: unknown; at?: unknown }>($, file)
-    if (typeof entry?.text === 'string' && typeof entry.at === 'number' && now - entry.at < paths.INBOX_MAX_AGE_MS) {
+    const entry = parseEntry(await readJson($, file))
+    if (entry && now - entry.at < paths.INBOX_MAX_AGE_MS) {
       claimed.files.push(file)
-      said.push({ text: entry.text, at: entry.at })
+      said.push(entry)
     } else await $.fs.remove(file).catch(() => {})
   }
   if (!said.length) return { type: 'settled', n, outcome: 'empty' }
   if (!(await stillMine($, dir))) return { type: 'settled', n, outcome: 'moved' }
   const text = said.sort((a, b) => a.at - b.at).map(e => e.text).join('\n')
   const timeout = new AbortController()
-  $.clock
-    .sleep(delivery.SUBMIT_TIMEOUT_MS, { signal: timeout.signal })
-    .then(() => run($, { type: 'settled', n, outcome: 'unknown', reason: `Claude Code didn't take it within ${delivery.SUBMIT_TIMEOUT_MS / 1000} s` }))
-    .catch(() => {})
+  const submitted = $.prompt.submit({ text, asUser: true }).then(
+    (r): DeliveryEvent => (r.drop === undefined ? { type: 'settled', n, outcome: 'entered' } : { type: 'settled', n, outcome: 'dropped', reason: r.drop }),
+    (err: unknown): DeliveryEvent => ({ type: 'settled', n, outcome: 'threw', reason: err instanceof Error ? err.message : String(err) }),
+  )
+  const late = $.clock.sleep(delivery.SUBMIT_TIMEOUT_MS, { signal: timeout.signal }).then(
+    (): DeliveryEvent => ({ type: 'settled', n, outcome: 'unknown', reason: `Claude Code didn't take it within ${delivery.SUBMIT_TIMEOUT_MS / 1000} s` }),
+    () => new Promise<never>(() => {}),
+  )
   try {
-    const r = await $.prompt.submit({ text, asUser: true })
-    return r.drop === undefined ? { type: 'settled', n, outcome: 'entered' } : { type: 'settled', n, outcome: 'dropped', reason: r.drop }
-  } catch (err) {
-    return { type: 'settled', n, outcome: 'threw', reason: err instanceof Error ? err.message : String(err) }
+    return await Promise.race([submitted, late])
   } finally {
     timeout.abort()
   }
@@ -210,8 +209,8 @@ async function deliver($: EngineInterface, n: number): Promise<DeliveryEvent> {
 
 async function putBack($: EngineInterface, file: string, mayRepeat: boolean): Promise<void> {
   if (mayRepeat) {
-    const entry = await readJson<{ text?: unknown; at?: unknown }>($, file)
-    if (typeof entry?.text === 'string' && !entry.text.startsWith(MAY_REPEAT_NOTE)) await $.fs.write(file, JSON.stringify({ ...entry, text: MAY_REPEAT_NOTE + entry.text }))
+    const entry = parseEntry(await readJson($, file))
+    if (entry && !entry.text.startsWith(MAY_REPEAT_NOTE)) await $.fs.write(file, JSON.stringify({ ...entry, text: MAY_REPEAT_NOTE + entry.text }))
   }
   await $.fs.rename(file, file.slice(0, -paths.BUDDY_CLAIM.length))
 }
@@ -239,12 +238,7 @@ async function perform($: EngineInterface, fx: DeliveryEffect): Promise<void> {
 async function resumeCall($: EngineInterface): Promise<void> {
   const dir = await voiceModeDir($)
   if (!dir) return
-  try {
-    const call = JSON.parse(await $.fs.read(paths.callFile(dir))) as { session?: unknown }
-    if (call.session !== (await $.session.id())) return
-  } catch {
-    return // no call
-  }
+  if ((await readCall($, dir))?.session !== (await $.session.id())) return
   if (await canClaim($, dir)) {
     const box = await inbox($, dir)
     for (const name of box.names.filter(f => f.endsWith(paths.BUDDY_CLAIM))) await putBack($, `${box.dir}/${name}`, true).catch(() => {})

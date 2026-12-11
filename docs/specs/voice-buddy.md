@@ -68,22 +68,22 @@ file names.
 | Part | Meaning |
 |---|---|
 | `call` | `on` from a call start here until `call end`, or until a beat sees another window's call or none. |
-| `epoch` | The call's `startedAt`, once a beat saw `call.json` name this window. |
+| `callStartedAt` | The call's `startedAt`, once a beat saw `call.json` name this window. |
 | `mainTurn` | Claude's main loop is in a turn (a subagent's turn doesn't count). |
-| `job` | The claim being handed over now: its number `n` and the epoch it was claimed on. |
-| `drops` | Failed submits on this call. At `MAX_DROPS` (2) idle delivery stops for the call. |
+| `job` | The claim being handed over now: its number `n` and the `callStartedAt` it was claimed on. |
+| `failures` | Submits on this call that were dropped or threw. At `MAX_FAILURES` (2) idle delivery stops for the call. |
 
 | Event | From | Effect |
 |---|---|---|
 | `call.start` | `call` tool, action `start`, not denied or an error; or a reload while `call.json` names this window | `watch`: start the timer |
 | `call.end` | `call` tool, action `end` | none |
 | `turn.start`, `turn.complete` | every turn; ignored with an `agentId` | none |
-| `seen` | each beat while the call is on: whose call `call.json` names, its `startedAt`, and whether this window's mailbox holds a `*.json` entry | `claim` when words wait, Claude is idle, no job runs and `drops` is under the limit |
+| `seen` | each beat while the call is on: whose call `call.json` names, its `startedAt`, and whether this window's mailbox holds a `*.json` entry | `claim` when words wait, Claude is idle, no job runs and `failures` is under the limit |
 | `settled` | the shell's hand-over ended; carries the job's `n`, and one for another job is ignored | see below |
 
-A `claim` runs in the shell. It renames each `*.json` entry to `<entry>.buddy.taken`; a rename that fails means
+A `claim` runs in the shell. It renames each `*.json` entry to `<entry>.buddy-claim`; a rename that fails means
 the hook or the server took that entry first, and it is skipped. A claimed entry that is stale or unreadable is
-removed. Then it re-reads `call.json`: only if the call is still this window's at the same epoch does it submit
+removed. Then it re-reads `call.json`: only if the call is still this window's, with the same `startedAt`, does it submit
 the entries together, oldest first, one per line. It settles with one outcome:
 
 | Outcome | When | Effect |
@@ -92,11 +92,15 @@ the entries together, oldest first, one per line. It settles with one outcome:
 | `empty` | nothing was left to claim | none |
 | `moved` | the call left this window before the submit, or a read threw | `putBack`: rename the claims back |
 | `dropped`, `threw` | `$.prompt.submit` answered `{drop}` or threw | `putBack` and a toast; the second on a call says Claude gets it at its next tool call or listen |
-| `unknown` | no answer in 30 s (`SUBMIT_TIMEOUT_MS`) | `putBack` with the may-repeat note, and a toast; the late answer is ignored |
+| `unknown` | no answer in 30 s (`SUBMIT_TIMEOUT_MS`) | `putBack` with the may-repeat note, and a toast |
+
+The submit and the 30 s timer race once, and the first to finish is the claim's only `settled`: a late answer
+from Claude Code is dropped in the shell, never stepped.
 
 The outcome decides even when the call ended or moved to another window while the submit was in flight
-(the epoch is then cleared, not changed): the words are only removed once entered. Only a job claimed on an
-earlier call that settles after a new call here has begun (a set epoch that differs from the job's) is removed
+(`callStartedAt` is then cleared, not changed): the words are only removed once entered. Only a job claimed on
+an earlier call that settles after a new call here has begun (`newCallBegan`: a set `callStartedAt` that
+differs from the job's) is removed
 whatever its outcome, so a new call never hands over the last call's words. Words put back after a hang-up are
 discarded at the next call's end or once stale, like any entry. `$.prompt.submit` resolves only when its turn starts: if a submit was
 only waiting for a turn the user started, Claude may get the words twice, the second time marked.
@@ -106,7 +110,7 @@ a claim settles it, including a throw. A beat that sees the call gone or another
 right after a failed submit, so the timer stops when the call ends from the bubble or idle.
 
 **After a reload** the mod has lost its job, and the words it had claimed may have reached Claude before the
-reload. When it picks the call back up it renames its own `*.buddy.taken` files back, each once with
+reload. When it picks the call back up it renames its own `*.buddy-claim` files back, each once with
 `MAY_REPEAT_NOTE` in front (shared in `hooks/voice-texts.mjs`), and the next beat hands them over.
 
 **A mod that crashed or was turned off** leaves its claims. Nobody else sweeps them ([mailboxes.md](mailboxes.md)):

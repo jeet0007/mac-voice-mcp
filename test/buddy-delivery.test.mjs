@@ -1,7 +1,7 @@
 // Voice Buddy's idle delivery on a call: the pure step function behind hooks/register.tsx.
 import assert from "node:assert/strict";
 import test from "node:test";
-import { MAX_DROPS, initial, step } from "../hooks/buddy-delivery.mjs";
+import { MAX_FAILURES, initial, step } from "../hooks/buddy-delivery.mjs";
 
 /** The state after `events`, and the effects of the last one. */
 function run(...events) {
@@ -12,7 +12,7 @@ function run(...events) {
 }
 const EPOCH = 1_000_000;
 const START = { type: "call.start" };
-const mine = (waiting = false, epoch = EPOCH) => ({ type: "seen", call: { epoch, owner: "mine" }, waiting });
+const mine = (waiting = false, startedAt = EPOCH) => ({ type: "seen", call: { startedAt, owner: "mine" }, waiting });
 const settled = (n, outcome, reason) => ({ type: "settled", n, outcome, ...(reason && { reason }) });
 const CLAIMING = [START, mine(true)];
 
@@ -34,9 +34,9 @@ test("during a main turn nothing is claimed (the hook delivers then); a subagent
 });
 
 test("another window's call, or none, turns delivery off; a call no window is named for yet waits", () => {
-  assert.equal(run(START, { type: "seen", call: { epoch: 0, owner: "other" }, waiting: true }).state.call, "off");
+  assert.equal(run(START, { type: "seen", call: { startedAt: 0, owner: "other" }, waiting: true }).state.call, "off");
   assert.equal(run(START, { type: "seen", call: null, waiting: false }).state.call, "off");
-  const unbound = run(START, { type: "seen", call: { epoch: EPOCH, owner: "unbound" }, waiting: true });
+  const unbound = run(START, { type: "seen", call: { startedAt: EPOCH, owner: "unbound" }, waiting: true });
   assert.deepEqual([unbound.state.call, unbound.effects], ["on", []]);
 });
 
@@ -54,8 +54,8 @@ test("the call moved away between the claim and the submit: the words go back, u
   assert.deepEqual(run(...CLAIMING, settled(1, "moved")).effects, [{ type: "putBack", n: 1, mayRepeat: false }]);
 });
 
-test("a dropped or failed submit puts the words back with a toast; after MAX_DROPS failures idle delivery stops for the call", () => {
-  assert.equal(MAX_DROPS, 2);
+test("a dropped or failed submit puts the words back with a toast; after MAX_FAILURES failures idle delivery stops for the call", () => {
+  assert.equal(MAX_FAILURES, 2);
   const once = run(...CLAIMING, settled(1, "dropped", "a turn is running"));
   assert.deepEqual(once.effects, [
     { type: "putBack", n: 1, mayRepeat: false },
@@ -78,7 +78,7 @@ test("a submit that didn't settle in time goes back marked may-repeat; its late 
     { type: "toast", text: "voice-buddy couldn't hand what you said to Claude (Claude Code didn't take it within 30 s)" },
   ]);
   assert.deepEqual(run(...timedOut, settled(1, "entered")).effects, []);
-  assert.deepEqual(run(...timedOut, mine(true), settled(1, "entered")).state.job, { n: 2, epoch: EPOCH }, "job 2 is untouched");
+  assert.deepEqual(run(...timedOut, mine(true), settled(1, "entered")).state.job, { n: 2, callStartedAt: EPOCH }, "job 2 is untouched");
 });
 
 test("a job from an earlier call that fails is discarded, not put back into the next call's mailbox", () => {
@@ -87,7 +87,7 @@ test("a job from an earlier call that fails is discarded, not put back into the 
 });
 
 test("a hang-up or a move while a submit is in flight never deletes the words: the outcome decides", () => {
-  const other = { type: "seen", call: { epoch: 0, owner: "other" }, waiting: false };
+  const other = { type: "seen", call: { startedAt: 0, owner: "other" }, waiting: false };
   for (const gone of [{ type: "call.end" }, other]) {
     assert.deepEqual(run(...CLAIMING, gone, settled(1, "dropped", "x")).effects[0], { type: "putBack", n: 1, mayRepeat: false }, gone.type);
     assert.deepEqual(run(...CLAIMING, gone, settled(1, "moved")).effects, [{ type: "putBack", n: 1, mayRepeat: false }], gone.type);

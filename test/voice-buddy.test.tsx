@@ -263,7 +263,7 @@ function callEngine(on: Parameters<Parameters<typeof test>[1]>[1], submit: () =>
   on('prompt.edit', (_, e) => ({ text: e.text, cursor: e.cursor }))
   on('fs.exists', (_, e) => ({ value: e.path in files }))
   on('fs.read', async (_, e) => {
-    if (e.path.endsWith('.buddy.taken')) await gate.wait()
+    if (e.path.endsWith('.buddy-claim')) await gate.wait()
     if (e.path === `${DIR}/call.json`) probe.callReads++
     if (e.path in files) return { value: files[e.path]! }
     throw new Error('ENOENT')
@@ -380,7 +380,7 @@ test('a submit that never resolves gives the words back after 30 s, marked may-r
   say('use the other branch')
   await clock.advance(200)
   expect(submitted.length).toBe(1)
-  expect(inbox()).toEqual(['1000000-000001.json.buddy.taken'])
+  expect(inbox()).toEqual(['1000000-000001.json.buddy-claim'])
   hang = false
   await clock.advance(30_000)
   expect(toasts).toEqual(["voice-buddy couldn't hand what you said to Claude (Claude Code didn't take it within 30 s)"])
@@ -448,7 +448,7 @@ test("after a reload mid-call, this window's call is picked up again from call.j
 test('after a reload mid-hand-over, the words it had claimed go back once, marked may-repeat', async ($, on) => {
   const { clock, files, submitted, inbox } = callEngine(on)
   on('session.start', (_, e) => ({ cwd: e.cwd }))
-  files[`${INBOX}/1000000-000001.json.buddy.taken`] = JSON.stringify({ text: 'maybe already sent', at: EPOCH })
+  files[`${INBOX}/1000000-000001.json.buddy-claim`] = JSON.stringify({ text: 'maybe already sent', at: EPOCH })
   await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true } as never)
   await clock.advance(400)
   expect(submitted).toEqual([handed(`${NOTE}maybe already sent`)])

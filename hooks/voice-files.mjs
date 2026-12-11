@@ -3,6 +3,7 @@ import { readdirSync, readFileSync, renameSync, rmSync, statSync } from "node:fs
 import os from "node:os";
 import path from "node:path";
 import * as paths from "./voice-paths.mjs";
+import { parseEntry } from "./voice-shapes.mjs";
 
 export { BUDDY_CLAIM, callFile, INBOX_MAX_AGE_MS, levelsFile, listeningFile, mailbox, mailInbox, muteFile, permissionFile, phaseFile, sessionName, stopFile, voiceModeDir } from "./voice-paths.mjs";
 
@@ -38,7 +39,7 @@ export function takeMailbox(dir, session, now = Date.now()) {
   } catch {
     return [];
   }
-  for (const name of names.filter((n) => n.endsWith(".taken") && !n.endsWith(paths.BUDDY_CLAIM))) {
+  for (const name of names.filter((n) => n.endsWith(".taken"))) {
     const file = path.join(inbox, name);
     try {
       if (now - statSync(file).mtimeMs >= paths.INBOX_MAX_AGE_MS) rmSync(file, { force: true });
@@ -54,8 +55,8 @@ export function takeMailbox(dir, session, now = Date.now()) {
     } catch {
       continue;
     }
-    const entry = readJson(claimed);
-    if (typeof entry?.text === "string" && now - entry.at < paths.INBOX_MAX_AGE_MS) out.push(entry);
+    const entry = parseEntry(readJson(claimed));
+    if (entry && now - entry.at < paths.INBOX_MAX_AGE_MS) out.push(entry);
     rmSync(claimed, { force: true });
   }
   return out;

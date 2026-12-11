@@ -114,7 +114,7 @@ test("a claim left behind by a taker that died is swept once it is older than th
 function buddyClaim(session, ageMs) {
   const inbox = mailInbox(DIR, session);
   mkdirSync(inbox, { recursive: true });
-  const file = path.join(inbox, `1-cccccc.json.buddy.taken`);
+  const file = path.join(inbox, `1-cccccc.json.buddy-claim`);
   writeFileSync(file, JSON.stringify({ text: "being handed over", at: T - ageMs }));
   const t = (T - ageMs) / 1000;
   utimesSync(file, t, t);
@@ -165,7 +165,7 @@ test("words Voice Buddy has claimed still count as waiting until it hands them o
   mail.poll(s1);
   mail.post("use main", T);
   const [name] = readdirSync(mailInbox(DIR, s1));
-  const claimed = path.join(mailInbox(DIR, s1), `${name}.buddy.taken`);
+  const claimed = path.join(mailInbox(DIR, s1), `${name}.buddy-claim`);
   renameSync(path.join(mailInbox(DIR, s1), name), claimed);
   assert.equal(mail.waiting, true);
   assert.deepEqual(takeInterjections(DIR, s1), [], "the hook leaves Voice Buddy's claim alone");

@@ -1431,9 +1431,9 @@ test("Voice Buddy's hand-off: a call's words land only in the holding window's m
     const inbox = path.join(voiceModeDir(sb), "sessions", "s1", "inbox");
     assert.ok(await waitFor(() => inboxTexts(sb).length > 0), "the first utterance waits in s1's mailbox");
     const [name] = readdirSync(inbox).filter((n) => n.endsWith(".json"));
-    renameSync(path.join(inbox, name), path.join(inbox, `${name}.buddy.taken`));
+    renameSync(path.join(inbox, name), path.join(inbox, `${name}.buddy-claim`));
     assert.deepEqual(inboxTexts(sb), [], "claimed words left the mailbox, so the hook can't hand them over again");
-    rmSync(path.join(inbox, `${name}.buddy.taken`));
+    rmSync(path.join(inbox, `${name}.buddy-claim`));
     assert.ok(await waitFor(() => inboxTexts(sb).length > 0, 6000), "the next utterance lands in the same mailbox");
     assert.deepEqual(readdirSync(path.join(voiceModeDir(sb), "sessions")), ["s1"], "no other window has a mailbox");
   } finally {

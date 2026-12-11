@@ -2,11 +2,12 @@
 import { chmodSync, mkdirSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import * as files from "../../hooks/voice-files.mjs";
+import type { Entry } from "../../hooks/voice-shapes.mjs";
 import { flightEvent } from "../flight.js";
 import { ownSessionId, voiceModeDir } from "../state/voice-mode.js";
 import type { Taker } from "./types.js";
 
-export type Entry = files.InboxEntry;
+export type { Entry };
 
 export const MAX_CHARS = 1000;
 const STUCK_CLAIM_MS = files.INBOX_MAX_AGE_MS + 60_000;

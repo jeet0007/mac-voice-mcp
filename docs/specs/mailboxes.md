@@ -53,6 +53,11 @@ stuck, from a mod that crashed or was turned off, and doesn't count. It is judge
 the entry's: a rename keeps a file's modification time (checked on macOS), and the claim is never rewritten
 except to add the may-repeat note just before it is put back.
 
+Every reader parses an entry and `call.json` with `parseEntry` and `parseCall` in `hooks/voice-shapes.mjs`
+(Node-free, so the mod uses them too): an entry is `{text, at}` with a string and a finite number, anything
+else is dropped; `call.json` gives its `session` and `startedAt`, each null when missing or of the wrong type,
+and nothing else. `test/voice-shapes.test.mjs` checks both.
+
 ## Taking: a claim by rename
 
 Three takers read a mailbox, and each claims an entry by renaming it before reading it. A rename of a name that
@@ -62,7 +67,7 @@ is already gone fails, so exactly one taker gets each entry.
 |---|---|---|
 | the server (`take()`: `say`, `listen`, `speak_and_listen`) | Claude calls one of them | `<entry>.<pid>.taken` |
 | the hook (`takeInterjections`) | after a tool call, or when Claude tries to stop | `<entry>.<pid>.taken` |
-| Voice Buddy | Claude is idle on a call in this window | `<entry>.buddy.taken` (`BUDDY_CLAIM`) |
+| Voice Buddy | Claude is idle on a call in this window | `<entry>.buddy-claim` (`BUDDY_CLAIM`) |
 
 The server and the hook read the claimed file and remove it at once. Voice Buddy keeps its claim until Claude
 Code has taken the words, then removes it; if the hand-over fails it renames the entry back for the next taker
@@ -73,8 +78,8 @@ A `<entry>.<pid>.taken` claim older than the age limit means its taker died betw
 The next `takeMailbox` on that mailbox deletes it. It is dropped, not delivered: the words are stale by the same
 rule, and the dead taker may have handed them over already, so delivering could repeat them.
 
-The sweep skips Voice Buddy's `*.buddy.taken`: a rename keeps the entry's file time, so an old entry may be
-mid-submit, and Voice Buddy puts it back if the submit fails. Its leftovers are settled elsewhere: a Voice Buddy
+The sweep matches only `*.taken`, so it never touches Voice Buddy's `*.buddy-claim`: a rename keeps the
+entry's file time, so an old entry may be mid-submit, and Voice Buddy puts it back if the submit fails. Its leftovers are settled elsewhere: a Voice Buddy
 that reloads while the call is still its window's puts them back, marked may-repeat, and the call's end removes
 them ([voice-buddy.md](voice-buddy.md)).
 
