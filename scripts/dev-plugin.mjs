@@ -78,5 +78,5 @@ Then:
   /${DEV}:talk      start a voice conversation
 
 Your installed ${NAME} plugin is untouched. To avoid two voice tools in that session,
-disable ${NAME} in /plugin first. Re-run this after changing code, then restart claude.
+disable ${NAME} (and voice-buddy, if installed) in /plugin first. Re-run this after changing code, then restart claude.
 `);

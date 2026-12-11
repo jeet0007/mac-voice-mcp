@@ -7,6 +7,7 @@ import { ensureModel } from "./model.js";
 import { CancelledError, sleep } from "./proc.js";
 import { addToInbox, readListening, setOwnSession, stopRequestedSince, type InboxEntry } from "./state/voice-mode.js";
 import { transcribeBuffer } from "./stt.js";
+import { saidByVoice } from "./texts.js";
 
 const CONFIRM_MS = Math.max(200, envNum("VOICE_MCP_WORK_LISTEN_CONFIRM_MS", 10_000));
 const WATCH_MS = 250;
@@ -21,8 +22,7 @@ export function parseInterjection(text: string): string | null {
 
 export function interjectionNote(entries: InboxEntry[]): string | null {
   if (!entries.length) return null;
-  const said = entries.map((e) => (e.text ? `"${e.text}"` : "(only your name: they want to talk)")).join(", then ");
-  return `voice-mcp note: while you were working, the user said by voice: ${said}. Take it into account in this reply.`;
+  return `voice-mcp note: while you were working, the user said by voice: ${saidByVoice(entries.map((e) => e.text))}. Take it into account in this reply.`;
 }
 
 class WorkListener {

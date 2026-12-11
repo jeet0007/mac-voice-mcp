@@ -14,7 +14,7 @@ npm run dev:plugin     # try this checkout in Claude Code as the "mac-voice-mcp-
 npm run inspect        # MCP Inspector
 ```
 
-`npm install` also turns on a pre-push hook (`.githooks/pre-push`) that runs `npm test` before every push that sends commits (a push that only deletes branches skips it). It includes the timing limits that CI skips, because shared CI runners are too uneven for them. Skip it once with `git push --no-verify`.
+`npm install` also turns on a pre-push hook (`.githooks/pre-push`) that runs `npm test` before every push that sends commits (a push that only deletes branches skips it). It includes the timing limits that CI skips, because shared CI runners are too uneven for them, and Voice Buddy's mod tests (`claude plugin test .`) when Claude Code is installed. Skip it once with `git push --no-verify`.
 
 ## Testing on your Mac before a merge
 
@@ -59,7 +59,9 @@ Turn the volume up, keep the room quiet, and stop voice mode in other sessions w
 | `texts.ts` | Everything the model reads: speaking rules, server instructions, tool descriptions and prompts |
 | `bubble.ts` | Starting and stopping the call bubble, and sending it the live transcript |
 | `voice.ts`, `server.ts`, `index.ts` | The round trip, the MCP tools and prompts, and the CLI |
-| `skills/`, `hooks/` | The Claude Code plugin's `/mac-voice-mcp:talk`, `:call`, `:hangup` and `:setup` commands, the `voice-help` skill, and the stay-in-voice hook |
+| `skills/`, `hooks/` | The Claude Code plugin's `/mac-voice-mcp:talk`, `:call`, `:hangup` and `:setup` commands, the `voice-help` skill, and the stay-in-voice hook (`voice-mode-lib.mjs`) |
+| `hooks/register.tsx`, `hooks/buddy-delivery.mjs`, `hooks/voice-tools.mjs` | Voice Buddy, the plugin's mod: the voice band, type to interrupt, and idle delivery on a call. `buddy-delivery.mjs` is the pure delivery state machine. Tests: `test/voice-buddy.test.tsx` (`claude plugin test .`) and `test/buddy-delivery.test.mjs` |
+| `hooks/voice-paths.mjs`, `hooks/voice-texts.mjs` | Node-free names of the voice-mode files, and what the model reads from the hook and mod. The server, hook and mod all import them; `voice-files.mjs` and `texts.ts` re-export them |
 
 The package installs two commands: `mac-voice-mcp` (the one `npx -y mac-voice-mcp` runs), and `voice-mcp`.
 

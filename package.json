@@ -12,6 +12,8 @@
   "files": [
     "dist",
     "hooks/voice-files.mjs",
+    "hooks/voice-paths.mjs",
+    "hooks/voice-texts.mjs",
     "native",
     "examples",
     "README.md",

@@ -5,6 +5,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Changed
+
+- **Voice Buddy is now part of the Mac Voice plugin.** In Claude Code, the voice status above the prompt, typing to interrupt, and handing over what you say on a call while Claude is idle now come with `mac-voice-mcp`, with nothing else to install. If you installed the separate `voice-buddy` plugin, update or uninstall it (`/plugin uninstall voice-buddy@mac-voice-mcp`): this release turns it into an empty plugin so the old copy stops running. **Update both plugins together**: until `voice-buddy` is updated too, the old copy runs beside the new one and can hand what you say on a call to Claude twice. Voice Buddy needs Claude Code 2.1.287 or later (2.1.286 in the Desktop app). The status checks voice-mcp's state every 150 ms instead of 240 ms, and a `VOICE_MCP_CACHE_DIR` with spaces around it now works for typing to interrupt too.
+
 ### Fixed
 
 - **What you say on a call goes only to the Claude window you're on the call with.** Before, a window whose call had moved away or ended could keep taking your words and act on them as if you had typed them there. Voice Buddy now checks the call is its own window's on every poll. It also no longer submits the same words twice when the disk is slow, and a submit Claude Code refuses now puts your words back instead of losing them. A cancelled call start no longer claims another window's call.

@@ -22,7 +22,7 @@ In Claude Code, the plugin enforces this with a hook. If Claude tries to answer 
 A call keeps the line open, like a phone call: the mic stays on until you hang up, so you can talk whenever you like instead of waiting for Claude to ask.
 
 - **Start:** `/mac-voice-mcp:call` (Claude Code), or the **call** prompt in Claude Desktop and Cursor. The call says nothing itself; Claude greets you once, in a few words.
-- **Talk anytime.** While Claude works, what you say reaches it at its next step. While it waits, Voice Buddy hands it over as your next message, within a fraction of a second. Without Voice Buddy (and in Claude Desktop and Cursor), Claude keeps listening between replies instead.
+- **Talk anytime.** While Claude works, what you say reaches it at its next step. While it waits, Voice Buddy hands it over as your next message, within a fraction of a second. In Claude Desktop and Cursor, or where Claude Code can't run Voice Buddy, Claude keeps listening between replies instead.
 - **Silence is fine.** A call never ends because you're quiet. It ends after 30 minutes with nothing said either way (`VOICE_MCP_CALL_IDLE_MINUTES`).
 - **Hang up:** say "hang up" or "bye Claude", or run `/mac-voice-mcp:hangup`. Closing the session ends the call too.
 - **Typing doesn't end the call or cut Claude off.** Type whenever you want; the call stays on.
@@ -44,24 +44,24 @@ It's optional and built on your Mac from source, never downloaded: setup offers 
 
 ## Voice Buddy: see the voice, type to interrupt
 
-**Voice Buddy** is an optional companion plugin for Claude Code:
+**Voice Buddy** is built into the mac-voice-mcp plugin for Claude Code, so it's on with the plugin. If you installed the separate `voice-buddy` plugin before 0.13, uninstall it; it no longer does anything:
 
 ```
-/plugin install voice-buddy@mac-voice-mcp
+/plugin uninstall voice-buddy@mac-voice-mcp
 ```
 
 **The buddy.** While voice is on in a window, a one-line status sits above the prompt and shows what the voice turn is doing: "Speaking", "Listening", "Got it, transcribing", "Waiting for another voice session", "Listening for "Claude, …"", or "On a call" with how long it has lasted ("Muted" while the call is muted). Each window shows only its own voice.
 
 ### Interrupt by typing
 
-Without Voice Buddy, what you type during a voice turn waits until the turn is over: up to 15 seconds while voice-mcp waits for you to speak. With it, your first keystroke stops Claude talking and listening at once (within about a tenth of a second), and Claude waits for your typed message instead of asking again by voice.
+Without it (outside Claude Code, or where mods are off), what you type during a voice turn waits until the turn is over: up to 15 seconds while voice-mcp waits for you to speak. With it, your first keystroke stops Claude talking and listening at once (within about a tenth of a second), and Claude waits for your typed message instead of asking again by voice.
 
 - **It works during** a voice turn, a spoken update that's still playing ("Give me a few minutes"), and listening while Claude works ("Claude, …").
 - **Only your own window counts.** Typing in another Claude window leaves this one alone, once voice-mcp knows its window: after the first voice turn, while listening while Claude works is on, or once a call starts.
 - **Typing ends voice mode,** as it always has. Run `/mac-voice-mcp:talk` to pick up again.
 - **It's a Claude Code mod,** an early-access kind of plugin. If a Claude Code update ever breaks it, voice keeps working, and **Esc** still interrupts a voice turn.
 
-Without Voice Buddy, press **Esc** to interrupt, then type.
+Where Voice Buddy doesn't run, press **Esc** to interrupt, then type.
 
 ## Talk to Claude while it works
 

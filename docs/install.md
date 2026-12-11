@@ -18,11 +18,10 @@ You need **Node.js 22 or newer** and a Mac (Apple Silicon recommended). Whicheve
   ```
   /plugin marketplace add jeet0007/mac-voice-mcp
   /plugin install mac-voice-mcp@mac-voice-mcp
-  /plugin install voice-buddy@mac-voice-mcp
   ```
   The plugin adds `/mac-voice-mcp:setup` and `/mac-voice-mcp:talk`, a skill that teaches Claude how to use voice well and fix common problems, and a hook that keeps a voice conversation in voice (see [Voice mode](usage.md#voice-mode)). Each plugin version runs the matching npm release.
 
-  **Voice Buddy** (the last line, optional) adds a one-line voice status above the prompt and lets you interrupt by typing (see [Voice Buddy](usage.md#voice-buddy-see-the-voice-type-to-interrupt)). Already have Mac Voice? Run just that line, then `/reload-plugins` or start a new session. In the desktop app's Code tab, where `/plugin` doesn't run: click **+** next to the prompt, then **Plugins**, and add Voice Buddy from the `mac-voice-mcp` marketplace.
+  The plugin also carries **Voice Buddy**, a one-line voice status above the prompt that also lets you interrupt by typing (see [Voice Buddy](usage.md#voice-buddy-see-the-voice-type-to-interrupt)). If you installed the separate `voice-buddy` plugin before 0.13, run `/plugin uninstall voice-buddy@mac-voice-mcp`; it no longer does anything. Voice Buddy needs Claude Code 2.1.287 or later in the terminal, or 2.1.286 in the Desktop app's Code tab, the first versions that run mods. The rest of the plugin works without it.
 - **The official MCP Registry.** It's listed as [`io.github.jeet0007/mac-voice-mcp`](https://registry.modelcontextprotocol.io/v0.1/servers?search=io.github.jeet0007/mac-voice-mcp). Apps and directories that read the registry pick it up from there. In VS Code, open the Extensions view (⇧⌘X), search `@mcp mac-voice`, and click **Install**. Smithery, Glama, PulseMCP and mcp.so copy the registry, so it shows up there too.
 
 ## By hand

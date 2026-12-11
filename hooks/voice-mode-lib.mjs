@@ -26,14 +26,11 @@
 import { mkdirSync, renameSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { cacheRoot, callFile, isAlive, listeningFile, permissionFile, readJson, takeInbox, voiceModeDir } from "./voice-files.mjs";
+import { interjectionReason, STOP_REASON } from "./voice-texts.mjs";
+
+export { interjectionReason, STOP_REASON };
 
 const EXPIRE_MS = 30 * 60_000;
-
-export const STOP_REASON =
-  "You're in a voice conversation with the user, and they may be away from the screen. " +
-  "Reply by calling speak_and_listen, not with a text-only message. " +
-  "If the conversation is over (the user said stop, or you're done), say a short goodbye with " +
-  "speak_and_listen and listen: false. That ends voice mode.";
 
 /**
  * How speak_and_listen results begin when the user did NOT answer out loud (see src/voice.ts,
@@ -116,15 +113,6 @@ export function onCall(dir, session) {
 export function takeInterjections(dir, session, now = Date.now()) {
   if (readListening(dir)?.session !== session && !onCall(dir, session)) return [];
   return takeInbox(dir, now).map((e) => e.text);
-}
-
-export function interjectionReason(texts, { call = false } = {}) {
-  const said = texts.map((t) => (t ? `"${t}"` : "(only your name: they want to talk)")).join(", then ");
-  return (
-    `While you were working, the user said by voice: ${said}. ` +
-    "Take it into account now: adjust what you're doing if it changes the plan. " +
-    `Briefly acknowledge it by voice at your next natural pause (${call ? "say" : "speak_and_listen"}), not in a separate turn right away unless they asked a question.`
-  );
 }
 
 /**
