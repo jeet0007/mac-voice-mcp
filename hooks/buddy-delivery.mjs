@@ -1,9 +1,6 @@
-// Voice Buddy on a call: claims the words in this window's mailbox while Claude is idle and hands them over.
 // A pure step function that hooks/register.tsx feeds events and whose effects it runs. See docs/specs/voice-buddy.md.
 
-/** How long a submit may take before its words go back to the mailbox, marked may-repeat. */
 export const SUBMIT_TIMEOUT_MS = 30_000;
-/** Failed submits on one call before idle delivery stops for it, leaving the words to the hook and listen. */
 export const MAX_DROPS = 2;
 
 export const initial = { call: "off", epoch: null, mainTurn: false, job: null, n: 0, drops: 0 };
@@ -43,8 +40,6 @@ function settled(state, { n, outcome, reason }) {
   if (job?.n !== n) return none(state);
   const s = { ...state, job: null };
   if (outcome === "empty") return none(s);
-  // Handed over, or words from an earlier call once a new one is on: either way they leave the mailbox.
-  // A hang-up or a move (epoch null) is not a new call: the outcome decides, so nothing is lost.
   const earlier = state.epoch !== null && job.epoch !== state.epoch;
   if (outcome === "entered" || earlier) return { state: s, effects: [{ type: "finish", n }] };
   if (outcome === "moved") return { state: s, effects: [{ type: "putBack", n, mayRepeat: false }] };

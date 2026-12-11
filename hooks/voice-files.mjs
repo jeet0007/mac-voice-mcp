@@ -38,7 +38,6 @@ export function takeMailbox(dir, session, now = Date.now()) {
   } catch {
     return [];
   }
-  // A claim its taker died holding: dropped once stale, like any entry that old. Voice Buddy's own are its to settle.
   for (const name of names.filter((n) => n.endsWith(".taken") && !n.endsWith(paths.BUDDY_CLAIM))) {
     const file = path.join(inbox, name);
     try {
@@ -49,7 +48,6 @@ export function takeMailbox(dir, session, now = Date.now()) {
   const out = [];
   for (const name of names) {
     const file = path.join(inbox, name);
-    // Claim it first: the server, Voice Buddy and this session's hook all take from here, and only one rename wins.
     const claimed = `${file}.${process.pid}.taken`;
     try {
       renameSync(file, claimed);

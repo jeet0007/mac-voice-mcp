@@ -238,10 +238,6 @@ const EPOCH = 1_000_000
 const NOTE = "(voice-mcp note: this may repeat a message you already got from the user; don't act on it twice) "
 const handed = (text: string) => JSON.stringify({ text, origin: 'plugin', asUser: true })
 
-/**
- * The engine on a call held by this window ('s1'): call.json names it. The server's words are files the test
- * puts in this window's inbox; what the mod submits and toasts, and its renames and removes, are recorded.
- */
 function callEngine(on: Parameters<Parameters<typeof test>[1]>[1], submit: () => unknown = () => ({ text: '' })) {
   mock.env(on, { HOME: '/home/me' })
   const clock = mock.clock(on, { now: EPOCH })
@@ -249,12 +245,9 @@ function callEngine(on: Parameters<Parameters<typeof test>[1]>[1], submit: () =>
   files[`${DIR}/call.json`] = JSON.stringify({ pid: 1, session: 's1', startedAt: EPOCH })
   const submitted: string[] = []
   const toasts: string[] = []
-  // Holds reads of claimed words open, as a slow disk would, so overlapping beats can be tested.
   const gate = { open: Promise.resolve(), wait: () => gate.open }
-  /** sessionIdFailures: how many session id reads throw next; callReads: how often call.json was read; hook: the hook claims the next file the mod tries to. */
   const probe = { sessionIdFailures: 0, callReads: 0, hook: false }
   let said = 0
-  /** The server leaves what the user said in this window's inbox. */
   const say = (text: string, at = EPOCH) => {
     files[`${INBOX}/${at}-${String(++said).padStart(6, '0')}.json`] = JSON.stringify({ text, at })
   }
@@ -287,7 +280,7 @@ function callEngine(on: Parameters<Parameters<typeof test>[1]>[1], submit: () =>
   on('fs.rename', (_, e) => {
     if (probe.hook) {
       probe.hook = false
-      delete files[e.from] // the hook's rename won
+      delete files[e.from]
     }
     if (!(e.from in files)) throw new Error('ENOENT')
     files[e.to] = files[e.from]!
@@ -411,7 +404,7 @@ test('two beats overlapping on a slow disk hand the same words over once', async
   gate.open = new Promise<void>((r) => (release = r))
   say('only once')
   await $.tool.call({ tool: CALL, action: 'start' } as never)
-  await clock.advance(500) // three beats run while the first read of the claimed words is still pending
+  await clock.advance(500)
   release()
   await clock.advance(300)
   expect(submitted).toEqual([handed('only once')])
@@ -467,7 +460,7 @@ test('a beat that fails reading the session mid-hand-over puts the words back, s
   await $.tool.call({ tool: CALL, action: 'start' } as never)
   await clock.advance(150)
   say('still there?')
-  probe.sessionIdFailures = 2 // the claim's own read, then the re-check before submitting
+  probe.sessionIdFailures = 2
   await clock.advance(600)
   expect(submitted).toEqual([handed('still there?')])
 })
@@ -478,7 +471,7 @@ test('after a failed submit, a call that ends without the call tool stops the po
   say('use the other branch')
   await clock.advance(200)
   expect(submitted.length).toBe(1)
-  delete files[`${DIR}/call.json`] // hung up from the call bubble
+  delete files[`${DIR}/call.json`]
   await clock.advance(1000)
   const reads = probe.callReads
   await clock.advance(1000)

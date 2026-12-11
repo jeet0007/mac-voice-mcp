@@ -25,5 +25,4 @@ export const mailbox = (dir, session) => `${dir}/sessions/${sessionName(session)
 export const mailInbox = (dir, session) => `${mailbox(dir, session)}/inbox`;
 /** Voice Buddy's claim on a mailbox entry: `<entry>.json` + this. Only this window's Voice Buddy uses it. */
 export const BUDDY_CLAIM = ".buddy.taken";
-/** Mailbox entries older than this are stale and never delivered. */
 export const INBOX_MAX_AGE_MS = 15 * 60_000;

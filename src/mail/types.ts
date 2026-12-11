@@ -1,6 +1,5 @@
 // Names the flight recorder allows for a call's mail. See docs/specs/mailboxes.md.
 
-/** Who took a batch of words in this server. The hook and Voice Buddy are the other takers. */
 export const TAKERS = ["say", "listen", "speak_and_listen"] as const;
 export type Taker = (typeof TAKERS)[number];
 

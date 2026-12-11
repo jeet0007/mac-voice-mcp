@@ -9,7 +9,6 @@ import type { Taker } from "./types.js";
 export type Entry = files.InboxEntry;
 
 export const MAX_CHARS = 1000;
-/** A Voice Buddy claim older than this, by its entry's time, is stuck (its mod crashed or was turned off). */
 const STUCK_CLAIM_MS = files.INBOX_MAX_AGE_MS + 60_000;
 
 // Words no window is named for yet: this server's own say, listen and speak_and_listen take them.
@@ -28,7 +27,6 @@ function deliver(to: string, entries: readonly Entry[]): void {
   privateDir(files.mailbox(dir, to));
   privateDir(files.mailInbox(dir, to));
   for (const e of entries) {
-    // The name never comes from the text. Written under a name no taker matches, so none reads half of it.
     const name = `${e.at}-${Math.random().toString(36).slice(2, 8)}.json`;
     const tmp = path.join(files.mailInbox(dir, to), `.${name}.tmp`);
     writeFileSync(tmp, JSON.stringify(e), { mode: 0o600, flag: "wx" });
@@ -52,7 +50,6 @@ export function take(by: Taker, own = ownSessionId(), now = Date.now()): Entry[]
   return out;
 }
 
-/** Words in the mailbox, or claimed by Voice Buddy and not yet handed to Claude (a stuck claim doesn't count). */
 function hasMail(session: string, now = Date.now()): boolean {
   const inbox = files.mailInbox(voiceModeDir(), session);
   try {
@@ -62,11 +59,9 @@ function hasMail(session: string, now = Date.now()): boolean {
   }
 }
 
-/** A call's mail: its words go to the window holding the call, once call.json names one. */
 export class CallMail {
   private holder: string | null = null;
 
-  /** Words not yet handed to Claude: held here, or in the holder's mailbox. */
   get waiting(): boolean {
     return held.length > 0 || (this.holder !== null && hasMail(this.holder));
   }
@@ -80,9 +75,7 @@ export class CallMail {
   poll(holder: string | null): void {
     if (holder === this.holder) return;
     this.holder = holder;
-    if (!holder) return;
-    if (held.length) deliver(holder, held.splice(0));
-    else privateDir(files.mailbox(voiceModeDir(), holder)); // its folder, before any words
+    if (holder && held.length) deliver(holder, held.splice(0));
   }
 
   // As before mailboxes: what wasn't handed over when the call ends is discarded.
@@ -93,8 +86,6 @@ export class CallMail {
     const inbox = files.mailInbox(voiceModeDir(), this.holder);
     try {
       for (const n of readdirSync(inbox)) if (n.endsWith(files.BUDDY_CLAIM)) rmSync(path.join(inbox, n), { force: true });
-    } catch {
-      /* no mailbox */
-    }
+    } catch {}
   }
 }

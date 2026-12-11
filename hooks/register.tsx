@@ -6,7 +6,6 @@ import * as paths from './voice-paths.mjs'
 import { IDLE_DELIVERY_NOTE, MAY_REPEAT_NOTE } from './voice-texts.mjs'
 import { CALL, SPEAK } from './voice-tools.mjs'
 
-/** How often the band refreshes and, on a call, this window's mailbox is checked. */
 const TICK_MS = 150
 /** How long a spoken update (listen: false) may still be playing after its call returned. */
 const UPDATE_PLAYS_MS = 30_000
@@ -18,9 +17,8 @@ let reported = false // already said once that it couldn't
 
 // --- A call ---
 let calls = delivery.initial
-/** The current job's claimed files, as `<entry>.json` + BUDDY_CLAIM. */
 let claimed: { n: number; files: string[] } = { n: 0, files: [] }
-let unsupported = false // already said once that this Claude Code can't claim
+let unsupported = false
 /** Moves idle delivery on and runs what it asks for. */
 function run($: EngineInterface, event: DeliveryEvent): void {
   const r = delivery.step(calls, event)
@@ -148,17 +146,15 @@ async function readJson<T>($: EngineInterface, file: string): Promise<T | null> 
   }
 }
 
-/** This window's mailbox: the server leaves what the user says on its call here. */
 async function inbox($: EngineInterface, dir: string): Promise<{ dir: string; names: string[] }> {
   const at = paths.mailInbox(dir, await $.session.id())
   try {
     return { dir: at, names: (await $.fs.list(at)).map(e => e.name).sort() }
   } catch {
-    return { dir: at, names: [] } // no folder yet: nothing said
+    return { dir: at, names: [] }
   }
 }
 
-/** On a call, after a poll: whose call it is, and whether words wait in this window's mailbox. */
 async function check($: EngineInterface, dir: string, call: CallHere | null): Promise<void> {
   if (call?.owner !== 'mine' || call.startedAt === null) {
     const owner = call?.owner === 'mine' ? 'unbound' : call?.owner
@@ -169,13 +165,11 @@ async function check($: EngineInterface, dir: string, call: CallHere | null): Pr
   run($, { type: 'seen', call: { epoch: call.startedAt, owner: 'mine' }, waiting })
 }
 
-/** Right before submitting: is the call still this window's, the one the words were claimed on? */
 async function stillMine($: EngineInterface, dir: string): Promise<boolean> {
   const call = await readJson<{ session?: unknown; startedAt?: unknown }>($, paths.callFile(dir))
   return call?.session === (await $.session.id()) && call.startedAt === calls.epoch
 }
 
-/** Claim every entry in this window's mailbox by rename (the hook and the server rename too: one wins), then submit. */
 async function deliver($: EngineInterface, n: number): Promise<DeliveryEvent> {
   claimed = { n, files: [] }
   const dir = await voiceModeDir($)
@@ -188,7 +182,7 @@ async function deliver($: EngineInterface, n: number): Promise<DeliveryEvent> {
     try {
       await $.fs.rename(`${box.dir}/${name}`, file)
     } catch {
-      continue // taken first
+      continue
     }
     const entry = await readJson<{ text?: unknown; at?: unknown }>($, file)
     if (typeof entry?.text === 'string' && typeof entry.at === 'number' && now - entry.at < paths.INBOX_MAX_AGE_MS) {
@@ -199,7 +193,6 @@ async function deliver($: EngineInterface, n: number): Promise<DeliveryEvent> {
   if (!said.length) return { type: 'settled', n, outcome: 'empty' }
   if (!(await stillMine($, dir))) return { type: 'settled', n, outcome: 'moved' }
   const text = said.sort((a, b) => a.at - b.at).map(e => e.text).join('\n')
-  // Whichever settles first wins; delivery ignores the other, as the job is gone by then.
   const timeout = new AbortController()
   $.clock
     .sleep(delivery.SUBMIT_TIMEOUT_MS, { signal: timeout.signal })
@@ -215,7 +208,6 @@ async function deliver($: EngineInterface, n: number): Promise<DeliveryEvent> {
   }
 }
 
-/** A claimed entry back under its own name, for the next taker; marked when Claude may have it already. */
 async function putBack($: EngineInterface, file: string, mayRepeat: boolean): Promise<void> {
   if (mayRepeat) {
     const entry = await readJson<{ text?: unknown; at?: unknown }>($, file)
@@ -244,10 +236,6 @@ async function perform($: EngineInterface, fx: DeliveryEffect): Promise<void> {
   }
 }
 
-/**
- * After a reload, which forgets the call start it saw: pick the call back up if it's this window's. Words it
- * had claimed may have reached Claude before the reload: they go back once, marked.
- */
 async function resumeCall($: EngineInterface): Promise<void> {
   const dir = await voiceModeDir($)
   if (!dir) return
@@ -264,7 +252,6 @@ async function resumeCall($: EngineInterface): Promise<void> {
   run($, { type: 'call.start' })
 }
 
-/** Keep the band in step with the voice turn, and hand over words on a call, until both are off here. */
 function wake($: EngineInterface): void {
   if (timer) return
   tick($, false).catch(() => {})
@@ -275,7 +262,6 @@ function wake($: EngineInterface): void {
 
 let shownSecond = -1 // the call duration on screen
 
-/** One beat: the band, and with `poll`, this window's mailbox. Both read call.json once. */
 async function tick($: EngineInterface, poll: boolean): Promise<void> {
   const dir = await voiceModeDir($)
   const call = dir && calls.call !== 'off' ? await callHere($, dir) : null

@@ -18,8 +18,9 @@ is the session id with every character outside `A-Za-z0-9_-` replaced by `_`, cu
 |---|---|---|---|
 | `inbox/<ms>-<random>.json` | the server that heard the words | the server, the hook, Voice Buddy | `{"text", "at"}`: something the user said to this window. |
 
-- The words are private. The server makes the session folder `0700` on the first poll that names the holder,
-  before any words, and sets it and `inbox/` to `0700` on every write. Entries are `0600`.
+- The words are private. The server sets the session folder and `inbox/` to `0700` on every write, also when
+  an older version or the mod made them with looser modes. Entries are `0600`. Nothing is written there
+  before the first words, so a window that never hears any has no folder.
 - An entry's name comes from the server, never from the text. It is written to `.<entry>.tmp` (created with
   `wx`, `0600`), a name no taker matches, then renamed into place, so no taker reads half of it. Text longer
   than 1000 characters is cut and ends in an ellipsis.
@@ -48,7 +49,9 @@ A new server's words reach an older hook's window the same way, through `say` an
 The call counts words as waiting (`waiting`, which decides when the engine hears `inbox.drained`) while any are
 in memory, in the holder's mailbox, or claimed by its Voice Buddy and not yet removed. A Voice Buddy claim whose
 entry is older than the age limit plus a minute (`STUCK_CLAIM_MS`; a claim lives at most a 30 s submit) is
-stuck, from a mod that crashed or was turned off, and doesn't count.
+stuck, from a mod that crashed or was turned off, and doesn't count. It is judged by the file's time, which is
+the entry's: a rename keeps a file's modification time (checked on macOS), and the claim is never rewritten
+except to add the may-repeat note just before it is put back.
 
 ## Taking: a claim by rename
 

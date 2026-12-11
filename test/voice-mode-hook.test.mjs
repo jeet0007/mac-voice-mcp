@@ -198,7 +198,6 @@ test("the server, the hook and Voice Buddy resolve the same voice-mode files", (
     [listeningFile, callFile, muteFile, permissionFile, stopFile, phaseFile].map((f) => f("/d")),
     ["/d/listening.state", "/d/call.json", "/d/mute", "/d/permission", "/d/stop", "/d/phase.json"],
   );
-  // test/voice-buddy.test.tsx claims from the same inbox.
   assert.deepEqual([mailbox, mailInbox].map((f) => f("/d", "a/b.c")), ["/d/sessions/a_b_c", "/d/sessions/a_b_c/inbox"]);
 });
 

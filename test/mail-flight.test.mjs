@@ -1,4 +1,3 @@
-// Where a call's words went, in the flight recorder: where each was posted and who took each batch.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";

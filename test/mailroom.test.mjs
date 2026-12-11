@@ -1,4 +1,3 @@
-// A call's words on disk: the server's mailroom and the hook's claim, interleaved across windows.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
@@ -8,7 +7,7 @@ import path from "node:path";
 process.env.VOICE_MCP_CACHE_DIR = mkdtempSync(path.join(os.tmpdir(), "voice-mail-"));
 const DIR = path.join(process.env.VOICE_MCP_CACHE_DIR, "voice-mode");
 const { CallMail, post } = await import("../dist/mail/mailroom.js");
-const { INBOX_MAX_AGE_MS, mailbox, mailInbox, takeMailbox } = await import("../hooks/voice-files.mjs");
+const { INBOX_MAX_AGE_MS, mailInbox, takeMailbox } = await import("../hooks/voice-files.mjs");
 const { takeInterjections } = await import("../hooks/voice-mode-lib.mjs");
 
 const T = Date.now();
@@ -50,7 +49,7 @@ test("A, then B, then A again: each window only ever sees words said while it he
   first.poll(a);
   first.post("for A", T + 10);
   assert.deepEqual(takeInterjections(DIR, a), ["for A"]);
-  first.close(); // B asked for the call
+  first.close();
 
   const second = new CallMail();
   second.post("for B", T + 20);
@@ -98,14 +97,6 @@ test("the call's end discards what wasn't handed over, as before mailboxes", () 
   assert.deepEqual(boxed(s1), []);
 });
 
-test("the holder's session folder is made private the moment the server knows it, before any words", () => {
-  const s1 = win("s");
-  const mail = new CallMail();
-  mail.poll(s1);
-  assert.equal(statSync(mailbox(DIR, s1)).mode & 0o777, 0o700);
-  mail.close();
-});
-
 test("a claim left behind by a taker that died is swept once it is older than the age limit", () => {
   const s1 = win("s");
   const inbox = mailInbox(DIR, s1);
@@ -120,7 +111,6 @@ test("a claim left behind by a taker that died is swept once it is older than th
   assert.deepEqual(readdirSync(inbox), ["2-bbbbbb.json.99999.taken"], "the stale claim is gone; a live taker's is left");
 });
 
-/** An entry Voice Buddy claimed, `ageMs` old by its file time (a rename keeps the entry's). */
 function buddyClaim(session, ageMs) {
   const inbox = mailInbox(DIR, session);
   mkdirSync(inbox, { recursive: true });

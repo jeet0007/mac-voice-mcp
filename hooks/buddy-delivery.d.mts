@@ -1,13 +1,10 @@
 export interface DeliveryState {
   readonly call: "off" | "on";
-  /** The call's startedAt, once a beat saw call.json name this window. */
   readonly epoch: number | null;
   /** Claude's main loop is in a turn: its tool calls and the hook deliver then. */
   readonly mainTurn: boolean;
-  /** The words claimed and not yet settled, and the call they were claimed on. */
   readonly job: { readonly n: number; readonly epoch: number | null } | null;
   readonly n: number;
-  /** Failed submits on this call. */
   readonly drops: number;
 }
 

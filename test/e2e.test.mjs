@@ -1430,7 +1430,6 @@ test("Voice Buddy's hand-off: a call's words land only in the holding window's m
     bindCall(sb);
     const inbox = path.join(voiceModeDir(sb), "sessions", "s1", "inbox");
     assert.ok(await waitFor(() => inboxTexts(sb).length > 0), "the first utterance waits in s1's mailbox");
-    // What Voice Buddy in window s1 does while Claude is idle: claim by rename, hand over, remove.
     const [name] = readdirSync(inbox).filter((n) => n.endsWith(".json"));
     renameSync(path.join(inbox, name), path.join(inbox, `${name}.buddy.taken`));
     assert.deepEqual(inboxTexts(sb), [], "claimed words left the mailbox, so the hook can't hand them over again");
