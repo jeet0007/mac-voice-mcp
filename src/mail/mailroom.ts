@@ -1,5 +1,5 @@
 // The user's words on disk and in this server's memory: each goes to one window's mailbox. See docs/specs/mailboxes.md.
-import { chmodSync, mkdirSync, readdirSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import * as files from "../../hooks/voice-files.mjs";
 import { flightEvent } from "../flight.js";
@@ -9,6 +9,8 @@ import type { Taker } from "./types.js";
 export type Entry = files.InboxEntry;
 
 export const MAX_CHARS = 1000;
+/** A Voice Buddy claim older than this, by its entry's time, is stuck (its mod crashed or was turned off). */
+const STUCK_CLAIM_MS = files.INBOX_MAX_AGE_MS + 60_000;
 
 // Words no window is named for yet: this server's own say, listen and speak_and_listen take them.
 let held: Entry[] = [];
@@ -26,9 +28,11 @@ function deliver(to: string, entries: readonly Entry[]): void {
   privateDir(files.mailbox(dir, to));
   privateDir(files.mailInbox(dir, to));
   for (const e of entries) {
-    // the name never comes from the text
-    const file = path.join(files.mailInbox(dir, to), `${e.at}-${Math.random().toString(36).slice(2, 8)}.json`);
-    writeFileSync(file, JSON.stringify(e), { mode: 0o600, flag: "wx" });
+    // The name never comes from the text. Written under a name no taker matches, so none reads half of it.
+    const name = `${e.at}-${Math.random().toString(36).slice(2, 8)}.json`;
+    const tmp = path.join(files.mailInbox(dir, to), `.${name}.tmp`);
+    writeFileSync(tmp, JSON.stringify(e), { mode: 0o600, flag: "wx" });
+    renameSync(tmp, path.join(files.mailInbox(dir, to), name));
   }
 }
 
@@ -48,10 +52,11 @@ export function take(by: Taker, own = ownSessionId(), now = Date.now()): Entry[]
   return out;
 }
 
-/** Words in the mailbox, or claimed by Voice Buddy and not yet handed to Claude. */
-function hasMail(session: string): boolean {
+/** Words in the mailbox, or claimed by Voice Buddy and not yet handed to Claude (a stuck claim doesn't count). */
+function hasMail(session: string, now = Date.now()): boolean {
+  const inbox = files.mailInbox(voiceModeDir(), session);
   try {
-    return readdirSync(files.mailInbox(voiceModeDir(), session)).some((n) => n.endsWith(".json") || n.endsWith(files.BUDDY_CLAIM));
+    return readdirSync(inbox).some((n) => n.endsWith(".json") || (n.endsWith(files.BUDDY_CLAIM) && now - statSync(path.join(inbox, n)).mtimeMs < STUCK_CLAIM_MS));
   } catch {
     return false;
   }
@@ -83,6 +88,13 @@ export class CallMail {
   // As before mailboxes: what wasn't handed over when the call ends is discarded.
   close(): void {
     held = [];
-    if (this.holder) files.takeMailbox(voiceModeDir(), this.holder);
+    if (!this.holder) return;
+    files.takeMailbox(voiceModeDir(), this.holder);
+    const inbox = files.mailInbox(voiceModeDir(), this.holder);
+    try {
+      for (const n of readdirSync(inbox)) if (n.endsWith(files.BUDDY_CLAIM)) rmSync(path.join(inbox, n), { force: true });
+    } catch {
+      /* no mailbox */
+    }
   }
 }

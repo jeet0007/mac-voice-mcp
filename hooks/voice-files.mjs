@@ -38,8 +38,8 @@ export function takeMailbox(dir, session, now = Date.now()) {
   } catch {
     return [];
   }
-  // A claim its taker died holding: dropped once stale, like any entry that old.
-  for (const name of names.filter((n) => n.endsWith(".taken"))) {
+  // A claim its taker died holding: dropped once stale, like any entry that old. Voice Buddy's own are its to settle.
+  for (const name of names.filter((n) => n.endsWith(".taken") && !n.endsWith(paths.BUDDY_CLAIM))) {
     const file = path.join(inbox, name);
     try {
       if (now - statSync(file).mtimeMs >= paths.INBOX_MAX_AGE_MS) rmSync(file, { force: true });

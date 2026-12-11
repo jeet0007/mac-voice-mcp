@@ -43,8 +43,10 @@ function settled(state, { n, outcome, reason }) {
   if (job?.n !== n) return none(state);
   const s = { ...state, job: null };
   if (outcome === "empty") return none(s);
-  // Handed over, or words from an earlier call: either way they leave the mailbox.
-  if (outcome === "entered" || job.epoch !== state.epoch) return { state: s, effects: [{ type: "finish", n }] };
+  // Handed over, or words from an earlier call once a new one is on: either way they leave the mailbox.
+  // A hang-up or a move (epoch null) is not a new call: the outcome decides, so nothing is lost.
+  const earlier = state.epoch !== null && job.epoch !== state.epoch;
+  if (outcome === "entered" || earlier) return { state: s, effects: [{ type: "finish", n }] };
   if (outcome === "moved") return { state: s, effects: [{ type: "putBack", n, mayRepeat: false }] };
   if (outcome === "unknown") return { state: s, effects: [{ type: "putBack", n, mayRepeat: true }, { type: "toast", text: failed(reason, false) }] };
   const drops = s.drops + 1;

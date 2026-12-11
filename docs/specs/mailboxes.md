@@ -20,8 +20,9 @@ is the session id with every character outside `A-Za-z0-9_-` replaced by `_`, cu
 
 - The words are private. The server makes the session folder `0700` on the first poll that names the holder,
   before any words, and sets it and `inbox/` to `0700` on every write. Entries are `0600`.
-- An entry's name comes from the server, never from the text, and it is created with `wx`. Text longer than
-  1000 characters is cut and ends in an ellipsis.
+- An entry's name comes from the server, never from the text. It is written to `.<entry>.tmp` (created with
+  `wx`, `0600`), a name no taker matches, then renamed into place, so no taker reads half of it. Text longer
+  than 1000 characters is cut and ends in an ellipsis.
 - Entries older than 15 minutes (`INBOX_MAX_AGE_MS`) are stale and dropped when taken.
 - The hook removes its session's folder at `SessionEnd`.
 
@@ -41,11 +42,13 @@ A new server's words reach an older hook's window the same way, through `say` an
   the one the user is talking to. The first poll that sees a session moves them to its mailbox, and later words
   go straight there.
 - **Work-listen** ("Claude, ...") addresses the session in `listening.state`, or memory when it names none.
-- **End of a call.** Teardown discards what is still in memory and in the holder's mailbox, as before
-  mailboxes. Words still being transcribed at a hand-off are lost, also as before.
+- **End of a call.** Teardown discards what is still in memory and in the holder's mailbox, Voice Buddy's
+  claims included, as before mailboxes. Words still being transcribed at a hand-off are lost, also as before.
 
 The call counts words as waiting (`waiting`, which decides when the engine hears `inbox.drained`) while any are
-in memory, in the holder's mailbox, or claimed by its Voice Buddy and not yet removed.
+in memory, in the holder's mailbox, or claimed by its Voice Buddy and not yet removed. A Voice Buddy claim whose
+entry is older than the age limit plus a minute (`STUCK_CLAIM_MS`; a claim lives at most a 30 s submit) is
+stuck, from a mod that crashed or was turned off, and doesn't count.
 
 ## Taking: a claim by rename
 
@@ -63,10 +66,14 @@ Code has taken the words, then removes it; if the hand-over fails it renames the
 ([voice-buddy.md](voice-buddy.md)). The hook and the server take only `*.json`, so they never touch Voice
 Buddy's claim.
 
-A `*.taken` claim older than the age limit means its taker died between the rename and the remove. The next
-`takeMailbox` on that mailbox deletes it. It is dropped, not delivered: the words are stale by the same rule,
-and the dead taker may have handed them over already, so delivering could repeat them. A Voice Buddy that
-reloads puts its own fresh claims back sooner, marked may-repeat.
+A `<entry>.<pid>.taken` claim older than the age limit means its taker died between the rename and the remove.
+The next `takeMailbox` on that mailbox deletes it. It is dropped, not delivered: the words are stale by the same
+rule, and the dead taker may have handed them over already, so delivering could repeat them.
+
+The sweep skips Voice Buddy's `*.buddy.taken`: a rename keeps the entry's file time, so an old entry may be
+mid-submit, and Voice Buddy puts it back if the submit fails. Its leftovers are settled elsewhere: a Voice Buddy
+that reloads while the call is still its window's puts them back, marked may-repeat, and the call's end removes
+them ([voice-buddy.md](voice-buddy.md)).
 
 ## Logging
 

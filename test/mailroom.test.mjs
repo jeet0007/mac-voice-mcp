@@ -120,6 +120,55 @@ test("a claim left behind by a taker that died is swept once it is older than th
   assert.deepEqual(readdirSync(inbox), ["2-bbbbbb.json.99999.taken"], "the stale claim is gone; a live taker's is left");
 });
 
+/** An entry Voice Buddy claimed, `ageMs` old by its file time (a rename keeps the entry's). */
+function buddyClaim(session, ageMs) {
+  const inbox = mailInbox(DIR, session);
+  mkdirSync(inbox, { recursive: true });
+  const file = path.join(inbox, `1-cccccc.json.buddy.taken`);
+  writeFileSync(file, JSON.stringify({ text: "being handed over", at: T - ageMs }));
+  const t = (T - ageMs) / 1000;
+  utimesSync(file, t, t);
+  return file;
+}
+
+test("the hook's and the server's stale sweep leaves Voice Buddy's claim alone, however old the entry", () => {
+  const s1 = win("s");
+  const file = buddyClaim(s1, INBOX_MAX_AGE_MS + 1000);
+  assert.deepEqual(takeMailbox(DIR, s1, T), []);
+  assert.equal(existsSync(file), true, "Voice Buddy may still be submitting it, and puts it back on failure");
+});
+
+test("a Voice Buddy claim stuck past the age limit and a submit's bound stops counting as waiting", () => {
+  const s1 = win("s");
+  const mail = new CallMail();
+  mail.poll(s1);
+  buddyClaim(s1, INBOX_MAX_AGE_MS + 2 * 60_000);
+  assert.equal(mail.waiting, false);
+  mail.close();
+});
+
+test("the call's end clears Voice Buddy's claims too, so nothing lingers in the mailbox", () => {
+  const s1 = win("s");
+  const mail = new CallMail();
+  mail.poll(s1);
+  const file = buddyClaim(s1, 0);
+  mail.close();
+  assert.equal(existsSync(file), false);
+});
+
+test("an entry is written under a temp name no taker matches, then renamed into place", () => {
+  const s1 = win("s");
+  const mail = new CallMail();
+  mail.poll(s1);
+  mkdirSync(mailInbox(DIR, s1), { recursive: true });
+  writeFileSync(path.join(mailInbox(DIR, s1), ".2-dddddd.json.tmp"), JSON.stringify({ text: "half writ", at: T }));
+  assert.equal(mail.waiting, false, "a temp file isn't words yet");
+  assert.deepEqual(takeMailbox(DIR, s1, T), []);
+  mail.post("use main", T);
+  assert.deepEqual(readdirSync(mailInbox(DIR, s1)).filter((n) => !n.startsWith(".")).map((n) => n.endsWith(".json")), [true]);
+  mail.close();
+});
+
 test("words Voice Buddy has claimed still count as waiting until it hands them over and removes them", () => {
   const s1 = win("s");
   const mail = new CallMail();

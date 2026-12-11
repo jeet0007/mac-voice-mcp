@@ -85,3 +85,13 @@ test("a job from an earlier call that fails is discarded, not put back into the 
   const next = [...CLAIMING, { type: "call.end" }, START, mine(false, EPOCH + 1)];
   assert.deepEqual(run(...next, settled(1, "threw", "x")).effects, [{ type: "finish", n: 1 }]);
 });
+
+test("a hang-up or a move while a submit is in flight never deletes the words: the outcome decides", () => {
+  const other = { type: "seen", call: { epoch: 0, owner: "other" }, waiting: false };
+  for (const gone of [{ type: "call.end" }, other]) {
+    assert.deepEqual(run(...CLAIMING, gone, settled(1, "dropped", "x")).effects[0], { type: "putBack", n: 1, mayRepeat: false }, gone.type);
+    assert.deepEqual(run(...CLAIMING, gone, settled(1, "moved")).effects, [{ type: "putBack", n: 1, mayRepeat: false }], gone.type);
+    assert.deepEqual(run(...CLAIMING, gone, settled(1, "unknown", "x")).effects[0], { type: "putBack", n: 1, mayRepeat: true }, gone.type);
+    assert.deepEqual(run(...CLAIMING, gone, settled(1, "entered")).effects, [{ type: "finish", n: 1 }], gone.type);
+  }
+});

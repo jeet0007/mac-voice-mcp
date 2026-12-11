@@ -94,8 +94,11 @@ the entries together, oldest first, one per line. It settles with one outcome:
 | `dropped`, `threw` | `$.prompt.submit` answered `{drop}` or threw | `putBack` and a toast; the second on a call says Claude gets it at its next tool call or listen |
 | `unknown` | no answer in 30 s (`SUBMIT_TIMEOUT_MS`) | `putBack` with the may-repeat note, and a toast; the late answer is ignored |
 
-A job claimed on an earlier call that settles after a new call began is removed, not put back, so a new call
-never hands over the last call's words. `$.prompt.submit` resolves only when its turn starts: if a submit was
+The outcome decides even when the call ended or moved to another window while the submit was in flight
+(the epoch is then cleared, not changed): the words are only removed once entered. Only a job claimed on an
+earlier call that settles after a new call here has begun (a set epoch that differs from the job's) is removed
+whatever its outcome, so a new call never hands over the last call's words. Words put back after a hang-up are
+discarded at the next call's end or once stale, like any entry. `$.prompt.submit` resolves only when its turn starts: if a submit was
 only waiting for a turn the user started, Claude may get the words twice, the second time marked.
 
 The job is set inside `step`, so a second beat while the first waits on the disk claims nothing. Every exit from
@@ -105,6 +108,11 @@ right after a failed submit, so the timer stops when the call ends from the bubb
 **After a reload** the mod has lost its job, and the words it had claimed may have reached Claude before the
 reload. When it picks the call back up it renames its own `*.buddy.taken` files back, each once with
 `MAY_REPEAT_NOTE` in front (shared in `hooks/voice-texts.mjs`), and the next beat hands them over.
+
+**A mod that crashed or was turned off** leaves its claims. Nobody else sweeps them ([mailboxes.md](mailboxes.md)):
+a reload while the call is still this window's puts them back as above, and the call's end removes them. A
+claim whose entry is older than 16 minutes stops counting as waiting for the server, so a stuck claim can't keep
+the call waiting.
 
 Voice Buddy runs in Claude Code's process and can't reach voice-mcp's flight recorder. Its hand-overs show in
 the log only as words that left the mailbox with no `mail.take`.
