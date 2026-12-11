@@ -19,8 +19,9 @@ const ALLOWED = [
   { file: "hooks/register.tsx", names: ["readJson"], reason: "a raw JSON read: its result goes straight into a parser" },
 ];
 
-// `unknown` written as a type, not inside a string or a name.
-const UNKNOWN = /(?:[:<,|&(=]\s*|\b(?:as|extends|keyof|is)\s+)unknown\b/;
+// `unknown` anywhere outside a string: as a type it can follow `=>`, `readonly`, `?` or `satisfies` too.
+const UNKNOWN = /\bunknown\b/;
+const noStrings = (line) => line.replace(/(["'`])(?:\\.|(?!\1).)*\1/g, '""');
 // What a caught error may do: become a message or an Error, narrow with instanceof, or be thrown on unchanged.
 const errorUses = (name) => [
   new RegExp(`\\b(?:errorMessage|toError)\\(${name}\\)`, "g"),
@@ -48,7 +49,7 @@ function handlerBody(lines, i, after) {
 /** Why `unknown` on this line isn't allowed, or null when it is. */
 function offence(file, lines, i) {
   const line = code(lines[i]);
-  if (!UNKNOWN.test(line) || /^\s*\*/.test(line)) return null;
+  if (!UNKNOWN.test(noStrings(line)) || /^\s*\*/.test(line)) return null;
   const parser = ALLOWED.find((a) => a.file === file && a.names.some((n) => new RegExp(`\\b(?:function\\s+${n}|const ${n} =)`).test(line)));
   if (parser) return null;
   const param = line.match(/\(?(\w+): unknown\)(?:: [\w<>]+)? =>|catch \((\w+): unknown\)/);
