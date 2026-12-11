@@ -5,6 +5,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Fixed
+
+- **What you say on a call goes only to the Claude window you're on the call with.** Before, a window whose call had moved away or ended could keep taking your words and act on them as if you had typed them there. Voice Buddy now checks the call is its own window's on every poll. It also no longer submits the same words twice when the disk is slow, and a submit Claude Code refuses now puts your words back instead of losing them. A cancelled call start no longer claims another window's call.
+
 ## [0.12.1] - 2026-11-29
 
 ### Added

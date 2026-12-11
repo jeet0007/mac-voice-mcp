@@ -314,6 +314,15 @@ function startCall(env, session, run) {
   return file;
 }
 
+test("a call start that didn't start this session's call doesn't take over another session's call", () => {
+  const { env, run } = setup();
+  const file = startCall(env, "s1", run);
+  // Another window's call start, cancelled by its own call end, still returns without an error.
+  const other = handle({ session_id: "s2", hook_event_name: "PostToolUse", tool_name: CALL_TOOL, tool_input: { action: "start" }, tool_response: reply("(The call ended. The microphone is off; the user can type, or start a new call.)") }, { env });
+  assert.deepEqual(other, { exitCode: 0 });
+  assert.deepEqual(JSON.parse(readFileSync(file, "utf8")), { pid: process.pid, startedAt: 1, duplex: "half", session: "s1" });
+});
+
 test("call start marks the call as this session's; what the user says on it is handed over mid-turn, to this session only", () => {
   const { env, run, spoke } = setup();
   spoke(); // voice mode was on: the call replaces it

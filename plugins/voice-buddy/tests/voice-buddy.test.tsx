@@ -146,20 +146,24 @@ const CALL = 'mcp__plugin_mac-voice-mcp_voice-mcp__call'
 const DIR = '/home/me/.cache/mac-voice-mcp/voice-mode'
 const INBOX = `${DIR}/inbox`
 
-/** The engine on a call: call.json exists, the inbox holds `entries`, and submits and toasts are recorded. */
+/** The engine on a call held by this window ('s1'): call.json names it, the inbox holds `entries`, and submits and toasts are recorded. */
 function callEngine(on: Parameters<Parameters<typeof test>[1]>[1], entries: Record<string, string>, submit: () => unknown = () => ({ text: '' })) {
   mock.env(on, { HOME: '/home/me' })
   const clock = mock.clock(on, { now: 1_000_000 })
   const files: Record<string, string> = {}
+  files[`${DIR}/call.json`] = JSON.stringify({ pid: 1, session: 's1', startedAt: 1_000_000 })
   for (const [name, text] of Object.entries(entries)) files[`${INBOX}/${name}`] = JSON.stringify({ text, at: 1 })
   const submitted: string[] = []
   const toasts: string[] = []
+  // Holds the inbox listing open, as a slow disk would, so overlapping polls can be tested.
+  const gate = { open: Promise.resolve(), wait: () => gate.open }
   on('session.id', () => ({ value: 's1' }))
   on('tool.call', () => ({ result: {} }))
   on('prompt.edit', (_, e) => ({ text: e.text, cursor: e.cursor }))
-  on('fs.exists', (_, e) => ({ value: e.path === `${DIR}/call.json` || e.path in files }))
-  on('fs.list', (_, e) => {
+  on('fs.exists', (_, e) => ({ value: e.path in files }))
+  on('fs.list', async (_, e) => {
     if (e.path !== INBOX) throw new Error('ENOENT')
+    await gate.wait()
     const value = Object.keys(files).map((f) => ({ name: f.slice(INBOX.length + 1), kind: 'file' as const, size: files[f]!.length, mtimeMs: 1, isLink: false }))
     return { value }
   })
@@ -182,7 +186,7 @@ function callEngine(on: Parameters<Parameters<typeof test>[1]>[1], entries: Reco
   })
   on('turn.start', (_, e) => ({ turnId: e.turnId }))
   on('turn.complete', (_, e) => ({ text: e.answer }))
-  return { clock, files, submitted, toasts }
+  return { clock, files, submitted, toasts, gate }
 }
 
 test('call start tells Claude that Voice Buddy delivers what the user says while it is idle', async ($, on) => {
@@ -284,4 +288,60 @@ test("typing during a call doesn't write the stop file (a typo shouldn't cut Cla
   await $.prompt.edit(key('h'))
   await clock.settle()
   expect(files[`${DIR}/stop`]).toBeUndefined()
+})
+
+test("a window the call moved away from doesn't hand over the user's words", async ($, on) => {
+  const { clock, files, submitted } = callEngine(on, {})
+  await $.tool.call({ tool: CALL, action: 'start' } as never)
+  files[`${DIR}/call.json`] = JSON.stringify({ pid: 2, session: 's2', startedAt: 2_000_000 })
+  const entry = JSON.stringify({ text: 'meant for the other window', at: 1 })
+  files[`${INBOX}/2000-a.json`] = entry
+  await clock.advance(600)
+  expect(submitted).toEqual([])
+  expect(files[`${INBOX}/2000-a.json`]).toBe(entry)
+})
+
+test("the buddy doesn't show another window's call as this window's", async ($, on) => {
+  const { clock, files } = callEngine(on, {})
+  on('ui.render', ($$, e) => {
+    const { Text } = $$.ui.resolve(e)
+    return <Text>engine</Text>
+  })
+  await $.tool.call({ tool: CALL, action: 'start' } as never)
+  files[`${DIR}/call.json`] = JSON.stringify({ pid: 2, session: 's2', startedAt: 1_000_000 })
+  await clock.advance(1000)
+  const ui = await $.ui.mount({ ...BAND, surface: 'terminal' })
+  expect((await ui.find({ type: 'Text' }))?.text).toBe('engine')
+  await ui.unmount()
+})
+
+test('once the call has ended, nothing is handed over', async ($, on) => {
+  const { clock, files, submitted } = callEngine(on, {})
+  await $.tool.call({ tool: CALL, action: 'start' } as never)
+  delete files[`${DIR}/call.json`]
+  const entry = JSON.stringify({ text: 'too late', at: 1 })
+  files[`${INBOX}/2000-a.json`] = entry
+  await clock.advance(600)
+  expect(submitted).toEqual([])
+  expect(files[`${INBOX}/2000-a.json`]).toBe(entry)
+})
+
+test('two polls overlapping on a slow disk hand the same words over once', async ($, on) => {
+  const { clock, submitted, gate } = callEngine(on, { '1000-a.json': 'only once' })
+  let release!: () => void
+  gate.open = new Promise<void>((r) => (release = r))
+  await $.tool.call({ tool: CALL, action: 'start' } as never)
+  await clock.advance(500) // three polls start while the first listing is still pending
+  release()
+  await clock.advance(300)
+  expect(submitted).toEqual([JSON.stringify({ text: 'only once', origin: 'plugin', asUser: true })])
+})
+
+test('a submit Claude Code drops counts as failed: the words are put back and a toast says why', async ($, on) => {
+  const { clock, files, submitted, toasts } = callEngine(on, { '1000-a.json': 'use the other branch' }, () => ({ drop: 'a turn is running' }))
+  await $.tool.call({ tool: CALL, action: 'start' } as never)
+  await clock.advance(200)
+  expect(submitted.length).toBe(1)
+  expect(JSON.parse(files[`${INBOX}/1000-a.json`]!).text).toBe('use the other branch')
+  expect(toasts).toEqual(["voice-buddy can't pass on what you say while Claude is idle (a turn is running); Claude hears it at its next tool call or listen"])
 })
