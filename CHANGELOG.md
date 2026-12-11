@@ -5,6 +5,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [0.13.0] - 2026-12-11
+
 ### Added
 
 - **The flight recorder shows where your words went on a call.** With `VOICE_MCP_FLIGHT_RECORDER=on`, the log now says which window's mailbox each thing you say went to, and whether `say`, `listen` or `speak_and_listen` picked it up. Words that left a mailbox otherwise went to the hook or Voice Buddy. It logs counts, ages and window ids, never your words. With the recorder off (the default), nothing extra is written.
