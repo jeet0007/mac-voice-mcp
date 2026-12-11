@@ -7,7 +7,8 @@ import * as paths from "./voice-paths.mjs";
 export { callFile, inboxDir, levelsFile, listeningFile, muteFile, permissionFile, phaseFile, stopFile, voiceModeDir } from "./voice-paths.mjs";
 
 /** Everything voice-mcp keeps lives under this folder. */
-export const cacheRoot = (env = process.env) => paths.cacheRoot({ ...env, HOME: os.homedir() });
+export const cacheRoot = ({ VOICE_MCP_CACHE_DIR, XDG_CACHE_HOME } = process.env) =>
+  paths.cacheRoot({ VOICE_MCP_CACHE_DIR, XDG_CACHE_HOME, HOME: os.homedir() });
 
 /** Inbox entries older than this are stale and never delivered. */
 export const INBOX_MAX_AGE_MS = 15 * 60_000;
