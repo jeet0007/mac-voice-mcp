@@ -49,8 +49,9 @@ These facts decide the layout. Each was checked on Claude Code 2.1.345.
 
 ## Idle delivery
 
-Voice Buddy never takes the user's words itself: its `$.fs` cannot rename or delete, so it could not claim
-them atomically. The call-holding server decides. Voice Buddy reports Claude's turn to it, and runs the one
+Voice Buddy never takes the user's words itself. The call-holding server is the one router: it decides, and
+it alone writes grants. The documented `$.fs` has no rename or remove to claim with anyway
+([mailboxes.md](mailboxes.md) has the version details). Voice Buddy reports Claude's turn to it, and runs the one
 batch the server grants this window ([mailboxes.md](mailboxes.md) has the folder contract and the server's
 rules).
 
@@ -63,7 +64,7 @@ rules).
 | `epoch` | The call's `startedAt`, once a beat saw `call.json` name this window. Grants of any other epoch are ignored. |
 | `mainTurn` | Claude's main loop is in a turn (a subagent's turn doesn't count). |
 | `job` | The grant being submitted now. |
-| `done`, `outcome` | The last grant finished, and how: `entered`, `busy`, `withdrawn`, `dropped` or `threw`. |
+| `done`, `outcome` | The last grant finished, and how: `entered`, `busy`, `withdrawn`, `dropped`, `threw` or `unknown`. |
 | `seq` | The last report's number. |
 
 | Event | From | Effect |
@@ -73,7 +74,7 @@ rules).
 | `turn.start`, `turn.complete` | every turn; ignored with an `agentId` | `report` |
 | `seen` | each beat while the call is on: whose call `call.json` names and its `startedAt`, `grant.json`, and on a new epoch this window's last `buddy.json` | `report` on a new epoch; for a new grant, see below |
 | `confirmed` | the re-read after reporting `taking` | `submit`, or `report` it `withdrawn` |
-| `settled` | `$.prompt.submit` resolved or threw | `report` the outcome; `toast` for `dropped` and `threw` |
+| `settled` | `$.prompt.submit` resolved or threw, or 30 s passed (`SUBMIT_TIMEOUT_MS`, outcome `unknown`); carries the grant's `n`, and one for another job is ignored | `report` the outcome; `toast` for `dropped`, `threw` and `unknown` |
 
 A new grant (this epoch, `n` above `done`, no job running) is handled at once:
 
@@ -88,7 +89,13 @@ nothing. Every exit from a job settles it: `confirmed` false, or `settled` from 
 A beat that sees the call gone or another window's turns `call` off, even right after a failed submit, so the
 timer stops when the call ends from the bubble or idle. Reports go out through one write chain, in order. Each report holds the whole state, and `seq` is the
 clock at the first report of a call, then one more each time. After a reload the mod reads its own last report
-and carries on from its `seq` and `done`, so it never submits a finished grant again.
+and carries on from its `seq` and `done`, so it never submits a finished grant again. A grant that report was
+still `taking` may have been submitted before the reload, so the mod never submits it either: it reports it
+done with `unknown`, and the server gives the words back with the may-repeat note.
+
+`$.prompt.submit` resolves only when its turn starts. A submit that hasn't settled in 30 s is reported
+`unknown` the same way, and its late result is ignored. If it was only waiting for a turn the user started,
+Claude may get the words twice, the second time marked.
 
 ## The timer
 
