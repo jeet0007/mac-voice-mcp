@@ -40,7 +40,7 @@ Turn the volume up, keep the room quiet, and stop voice mode in other sessions w
 | `listen/utterances.ts` | The one frame loop: frames through the endpointer into onset, utterance (its WAV in memory) and blip events; one turn, or a call's open mic |
 | `speech/synthesize.ts`, `speech/replies.ts` | Text to speech (Kokoro's PCM or the built-in voice), voice choice, speech into a WAV file; `speak()` plays a reply and falls back to the built-in voice for what Kokoro didn't say |
 | `cues.ts` | The sounds for a turn and a call (tick, pop, purr, thud, the mic chime, the thinking tick) and the one-time spoken error lines |
-| `kokoro.ts`, `kokoro-worker.ts` | The optional Kokoro voice: install, a warm worker process, and a background warm-up at the start of a call and a listen |
+| `kokoro.ts`, `kokoro-worker.ts`, `kokoro-protocol.ts` | The optional Kokoro voice: install, a warm worker process, and a background warm-up at the start of a call and a listen. `kokoro-protocol.ts` holds the messages between them |
 | `kokoro-text.ts`, `pcm.ts` | Pronunciation fixes and sentence chunks for Kokoro, PCM conversion (pure, unit-tested) |
 | `model.ts` | Finding, symlinking or downloading the model |
 | `stt.ts` | The warm `whisper-server` with orphan guard, and the `whisper-cli` fallback. A turn is transcribed from memory (`transcribeBuffer`); only `whisper-cli` needs a temp file |
@@ -55,6 +55,7 @@ Turn the volume up, keep the room quiet, and stop voice mode in other sessions w
 | `call/session.ts` | A call: one open mic until the user hangs up. The shell around the engine: the audio session, transcription, the texts of the replies, the call's mail, `call.json`, one timer; `start`, `say`, `listen`, `end` |
 | `mcp.ts` | A small MCP server over stdio: JSON-RPC, tools, prompts, progress, cancellation |
 | `proc.ts` | Child-process helpers: PATH lookup, a promise-based runner, and error types |
+| `json.ts` | `Json`, a value as `JSON.parse` returns it: the input type of every parser of raw JSON |
 | `doctor.ts` | `mac-voice-mcp doctor`: a self-check of the voice pipeline, PASS, WARN or FAIL against fixed limits |
 | `wer.ts` | Word error rate, the yardstick for doctor and the round-trip tests (pure, unit-tested) |
 | `texts.ts` | Everything the model reads: speaking rules, server instructions, tool descriptions and prompts |
@@ -62,9 +63,19 @@ Turn the volume up, keep the room quiet, and stop voice mode in other sessions w
 | `voice.ts`, `server.ts`, `index.ts` | The round trip, the MCP tools and prompts, and the CLI |
 | `skills/`, `hooks/` | The Claude Code plugin's `/mac-voice-mcp:talk`, `:call`, `:hangup` and `:setup` commands, the `voice-help` skill, and the stay-in-voice hook (`voice-mode-lib.mjs`) |
 | `hooks/register.tsx`, `hooks/buddy-delivery.mjs`, `hooks/voice-tools.mjs` | Voice Buddy, the plugin's mod: the voice band, type to interrupt, and idle delivery on a call. `buddy-delivery.mjs` is the pure state machine that decides when to claim this window's mailbox and what to do with a claim that failed. Tests: `test/voice-buddy.test.tsx` (`claude plugin test .`) and `test/buddy-delivery.test.mjs` |
-| `hooks/voice-paths.mjs`, `hooks/voice-shapes.mjs`, `hooks/voice-texts.mjs` | Node-free names and parsed shapes of the voice-mode files, and what the model reads from the hook and mod. The server, hook and mod all import them; `voice-files.mjs` and `texts.ts` re-export them |
+| `hooks/voice-paths.mjs`, `hooks/voice-shapes.mjs`, `hooks/voice-texts.mjs` | Node-free names and parsed shapes of the voice-mode files and of voice-mcp's tool inputs, `errorMessage` and `toError`, and what the model reads from the hook and mod. The server, hook and mod all import them; `voice-files.mjs`, `proc.ts` and `texts.ts` re-export them |
 
 The package installs two commands: `mac-voice-mcp` (the one `npx -y mac-voice-mcp` runs), and `voice-mcp`.
+
+## No unknowns
+
+Everything is typed. `unknown` appears in `src/` and `hooks/` in three places only:
+
+- The input of a parser that narrows raw data into a precise type: the `parse*` functions in `hooks/voice-shapes.mjs`. Parsers of JSON in `src/` take `Json` (`json.ts`) instead.
+- A caught error or a rejection, which only goes to `errorMessage` (a string) or `toError` (an `Error` to keep or pass on), is narrowed with `instanceof`, or is thrown on unchanged.
+- A raw JSON read (`readJson`) whose result goes straight into a parser.
+
+No `as { x?: unknown }` casts, `Record<string, unknown>` for a known shape, `Promise<unknown>`, or `as unknown as`. `test/no-unknown.test.mjs` enforces it, with a small allowlist of the parsers by name.
 
 ## Testing changes
 

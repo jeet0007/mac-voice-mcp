@@ -5,9 +5,10 @@ import os from "node:os";
 import path from "node:path";
 import { CONFIG, debug, IS_MAC, IS_WIN, log } from "../config.js";
 import { FRAME_BYTES, wavHeader } from "../endpointer.js";
-import { activeChildren, CancelledError, isExecutable, run, SetupError, startWaiting, tail, which, type Waiting } from "../proc.js";
+import { activeChildren, CancelledError, errorMessage, isExecutable, run, SetupError, startWaiting, tail, which, type Waiting } from "../proc.js";
 import { builtInCommand } from "../speech/synthesize.js";
 import { SPEECH_RATE, type Playback, type PlayEnd, type Sound } from "./device.js";
+import { isJsonObject, type Json } from "../json.js";
 
 export type Recorder = { kind: "sox"; bin: string; viaSox: boolean } | { kind: "ffmpeg"; bin: string };
 
@@ -305,20 +306,24 @@ async function cue(file: string, volume: number, t: Track): Promise<void> {
   if (r.code !== 0) throw new Error(`afplay failed (exit ${r.code}): ${tail(r.stderr) || "no output"}`);
 }
 
-type ProfileItem = { _name?: string; coreaudio_default_audio_output_device?: string; coreaudio_device_transport?: string; coreaudio_output_source?: string };
-function defaultOutput(json: unknown): ProfileItem | undefined {
-  const groups = (json as { SPAudioDataType?: { _items?: ProfileItem[] }[] } | null)?.SPAudioDataType ?? [];
-  return groups.flatMap((g) => g._items ?? []).find((i) => i.coreaudio_default_audio_output_device === "spaudio_yes");
+type ProfileItem = { _name?: string; coreaudio_device_transport?: string; coreaudio_output_source?: string };
+const list = (v: Json | undefined): Json[] => (Array.isArray(v) ? v : []);
+const text = (v: Json | undefined): string | undefined => (typeof v === "string" ? v : undefined);
+function defaultOutput(json: Json): ProfileItem | undefined {
+  const groups = isJsonObject(json) ? list(json.SPAudioDataType) : [];
+  const items = groups.flatMap((g) => (isJsonObject(g) ? list(g._items) : [])).filter(isJsonObject);
+  const out = items.find((i) => i.coreaudio_default_audio_output_device === "spaudio_yes");
+  return out && { _name: text(out._name), coreaudio_device_transport: text(out.coreaudio_device_transport), coreaudio_output_source: text(out.coreaudio_output_source) };
 }
 
-export function headphonesFromProfile(json: unknown): boolean {
+export function headphonesFromProfile(json: Json): boolean {
   const out = defaultOutput(json);
   if (!out) return false;
   if (/headphone/i.test(out.coreaudio_output_source ?? "")) return true;
   return out.coreaudio_device_transport === "coreaudio_device_type_bluetooth" && !/speaker/i.test(out._name ?? "");
 }
 
-export function speakersFromProfile(json: unknown): boolean {
+export function speakersFromProfile(json: Json): boolean {
   const out = defaultOutput(json);
   if (!out || headphonesFromProfile(json)) return false;
   const transport = out.coreaudio_device_transport;
@@ -333,10 +338,10 @@ export async function outputRoute(): Promise<Output | null> {
     const bin = which("system_profiler") ?? "/usr/sbin/system_profiler";
     const r = await run(bin, ["SPAudioDataType", "-json"], { timeoutMs: 5000 });
     if (r.code !== 0) throw new Error(`exit ${r.code}: ${tail(r.stderr) || "no output"}`);
-    const profile: unknown = JSON.parse(r.stdout);
+    const profile: Json = JSON.parse(r.stdout);
     return headphonesFromProfile(profile) ? "headphones" : speakersFromProfile(profile) ? "speakers" : "other";
   } catch (e) {
-    log(`Couldn't tell whether headphones are on, so the call mutes the mic while Claude speaks: ${e instanceof Error ? e.message : String(e)}`);
+    log(`Couldn't tell whether headphones are on, so the call mutes the mic while Claude speaks: ${errorMessage(e)}`);
     return null;
   }
 }

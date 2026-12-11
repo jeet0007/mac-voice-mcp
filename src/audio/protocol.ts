@@ -1,4 +1,5 @@
 // The wire protocol between Node and the native audio worker, defined once. See docs/specs/audio.md.
+import { isJsonObject, type Json, type JsonObject } from "../json.js";
 
 export const PROTOCOL_VERSION = 1;
 export const MIC_RATE = 16000;
@@ -48,23 +49,23 @@ export const EVENTS = ["ready", "ack", "pos", "done", "error", "mic-closed", "ro
 export const serializeCommand = (command: Command, seq: number): string => `${JSON.stringify({ ...command, seq })}\n`;
 export const serializeEvent = (event: WorkerEvent): string => `${JSON.stringify(event)}\n`;
 
-type Fields = Record<string, unknown>;
+type Field = Json | undefined;
 
-function fields(line: string): Fields | null {
+function fields(line: string): JsonObject | null {
   try {
-    const value: unknown = JSON.parse(line);
-    return typeof value === "object" && value !== null && !Array.isArray(value) ? (value as Fields) : null;
+    const value: Json = JSON.parse(line);
+    return isJsonObject(value) ? value : null;
   } catch {
     return null;
   }
 }
 
-const num = (v: unknown): v is number => typeof v === "number" && Number.isFinite(v);
-const count = (v: unknown): v is number => num(v) && v >= 0;
-const bool = (v: unknown): v is boolean => typeof v === "boolean";
-const str = (v: unknown): v is string => typeof v === "string";
-const oneOf = <T extends string>(list: readonly T[], v: unknown): v is T => str(v) && (list as readonly string[]).includes(v);
-const optional = (v: unknown, check: (v: unknown) => boolean) => v === undefined || check(v);
+const num = (v: Field): v is number => typeof v === "number" && Number.isFinite(v);
+const count = (v: Field): v is number => num(v) && v >= 0;
+const bool = (v: Field): v is boolean => typeof v === "boolean";
+const str = (v: Field): v is string => typeof v === "string";
+const oneOf = <T extends string>(list: readonly T[], v: Field): v is T => str(v) && (list as readonly string[]).includes(v);
+const optional = (v: Field, check: (v: Field) => boolean) => v === undefined || check(v);
 
 export function parseEvent(line: string): WorkerEvent | null {
   const e = fields(line);

@@ -8,9 +8,10 @@ import { FRAME_MS, wavHeader } from "./endpointer.js";
 import { flightDir, flightEnabled, flightMode } from "./flight.js";
 import { kokoroDtype, kokoroEnabled, kokoroVoiceLabel, stopKokoro } from "./kokoro.js";
 import { ensureModel } from "./model.js";
-import { run } from "./proc.js";
+import { errorMessage, run } from "./proc.js";
 import { runSetupFlow } from "./setup.js";
 import { speak } from "./speech/replies.js";
+import type { Spoken } from "./speech/synthesize.js";
 import { chooseVoice, synthesizeToFile } from "./speech/synthesize.js";
 import { describeStt, stopWhisperServer, transcribe } from "./stt.js";
 import { wordErrorRate } from "./wer.js";
@@ -39,7 +40,7 @@ export interface DoctorReport {
   version: string;
   date: string;
   machine: Record<string, string>;
-  settings: { set: Record<string, string>; resolved: Record<string, unknown> };
+  settings: { set: Record<string, string>; resolved: typeof CONFIG & { kokoroDtype: ReturnType<typeof kokoroDtype> } };
   checks: Check[];
   ok: boolean;
   reportFile?: string;
@@ -172,7 +173,7 @@ export async function runDoctor(opts: { loopback?: boolean; reportDir?: string; 
     } else {
       const recorded = path.join(tmp, "recorded.wav");
       const seconds = (await wavSeconds(spoken)) + 1.5;
-      let player: Promise<unknown> | undefined;
+      let player: Promise<Spoken> | undefined;
       const rec = await recordForSeconds(seconds, recorded, () => {
         // The live voice at full quality, the way speak_and_listen speaks, not the 16 kHz test file.
         player ??= new Promise((r) => setTimeout(r, 300)).then(() => speak(DOCTOR_SENTENCE).done);
@@ -207,7 +208,7 @@ export async function runDoctor(opts: { loopback?: boolean; reportDir?: string; 
     }
   } catch (err) {
     if (!(err instanceof StopChecks)) {
-      add({ name: "Unexpected error", status: "FAIL", detail: err instanceof Error ? err.message : String(err) });
+      add({ name: "Unexpected error", status: "FAIL", detail: errorMessage(err) });
     }
   } finally {
     stopWhisperServer();

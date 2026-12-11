@@ -1,5 +1,7 @@
 // A small stdio MCP server, newline-delimited JSON-RPC 2.0, in place of the MCP SDK. See docs/specs/voice-turn.md.
 import { z } from "zod";
+import type { Json } from "./json.js";
+import { errorMessage } from "./proc.js";
 
 /** Newest first. */
 export const PROTOCOL_VERSIONS = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05", "2024-10-07"];
@@ -30,15 +32,34 @@ interface ToolAnnotations {
 }
 
 type RequestId = string | number;
+interface ServerInfo {
+  name: string;
+  title?: string;
+  version: string;
+}
+
+interface ToolListing {
+  name: string;
+  title?: string;
+  description: string;
+  inputSchema: z.core.JSONSchema.JSONSchema;
+  annotations?: ToolAnnotations;
+}
+interface PromptListing {
+  name: string;
+  title?: string;
+  description: string;
+  arguments?: { name: string; description?: string; required: boolean }[];
+}
 
 interface Tool {
-  listing: Record<string, unknown>;
+  listing: ToolListing;
   schema: z.ZodObject;
   run: (args: never, ctx: ToolContext) => Promise<CallToolResult>;
 }
 
 interface Prompt {
-  listing: Record<string, unknown>;
+  listing: PromptListing;
   schema: z.ZodObject;
   get: (args: never) => GetPromptResult;
 }
@@ -55,6 +76,36 @@ class RpcError extends Error {
 const INVALID_PARAMS = -32602;
 const METHOD_NOT_FOUND = -32601;
 
+const Id = z.union([z.string(), z.number()]);
+const optional = <T extends z.ZodType>(schema: T) => schema.optional().catch(undefined);
+// Lenient: a field of the wrong type counts as missing, and params that aren't an object as none (a missing name reads "undefined").
+const Message = z.object({
+  id: optional(Id),
+  method: z.string(),
+  params: z
+    .object({
+      protocolVersion: optional(z.string()),
+      name: z.json().optional().transform(String),
+      arguments: z.json().optional(),
+      requestId: optional(Id),
+      _meta: optional(z.object({ progressToken: optional(Id) })),
+    })
+    .catch({ name: "undefined" }),
+});
+type Params = z.infer<typeof Message>["params"];
+
+type Result =
+  | { protocolVersion: string; capabilities: { tools: Record<string, never>; prompts: Record<string, never> }; serverInfo: ServerInfo; instructions?: string }
+  | { tools: ToolListing[] }
+  | { prompts: PromptListing[] }
+  | CallToolResult
+  | GetPromptResult
+  | Record<string, never>;
+type Outgoing =
+  | { id: RequestId | null; result: Result }
+  | { id: RequestId | null; error: { code: number; message: string } }
+  | { method: "notifications/progress"; params: { progressToken: RequestId; progress: number; message: string } };
+
 function describeIssues(error: z.ZodError): string {
   return error.issues.map((i) => (i.path.length ? `${i.message} at ${i.path.join(".")}` : i.message)).join("; ");
 }
@@ -66,7 +117,7 @@ export class StdioMcpServer {
   private output: NodeJS.WritableStream | null = null;
 
   constructor(
-    private readonly info: { name: string; title?: string; version: string },
+    private readonly info: ServerInfo,
     private readonly instructions?: string,
   ) {}
 
@@ -128,12 +179,12 @@ export class StdioMcpServer {
     this.inFlight.clear();
   }
 
-  private send(message: Record<string, unknown>): void {
+  private send(message: Outgoing): void {
     this.output?.write(JSON.stringify({ jsonrpc: "2.0", ...message }) + "\n");
   }
 
   private receive(line: string): void {
-    let message: unknown;
+    let message: Json;
     try {
       message = JSON.parse(line);
     } catch {
@@ -143,14 +194,13 @@ export class StdioMcpServer {
     for (const m of Array.isArray(message) ? message : [message]) this.dispatch(m);
   }
 
-  private dispatch(message: unknown): void {
-    if (typeof message !== "object" || message === null) return;
-    const { id, method, params } = message as { id?: unknown; method?: unknown; params?: unknown };
-    if (typeof method !== "string") return; // a response; this server never sends requests
-    const p = (typeof params === "object" && params !== null ? params : {}) as Record<string, unknown>;
+  private dispatch(message: Json): void {
+    const parsed = Message.safeParse(message);
+    if (!parsed.success) return; // a response (this server never sends requests), or not a message
+    const { id, method, params: p } = parsed.data;
 
-    if (typeof id !== "string" && typeof id !== "number") {
-      if (method === "notifications/cancelled") this.inFlight.get(p.requestId as RequestId)?.abort();
+    if (id === undefined) {
+      if (method === "notifications/cancelled" && p.requestId !== undefined) this.inFlight.get(p.requestId)?.abort();
       return;
     }
 
@@ -164,17 +214,17 @@ export class StdioMcpServer {
         (err: unknown) => {
           if (controller.signal.aborted) return;
           const code = err instanceof RpcError ? err.code : -32603;
-          this.send({ id, error: { code, message: err instanceof Error ? err.message : String(err) } });
+          this.send({ id, error: { code, message: errorMessage(err) } });
         },
       )
       .finally(() => this.inFlight.delete(id));
   }
 
-  private async handle(method: string, params: Record<string, unknown>, signal: AbortSignal): Promise<unknown> {
+  private async handle(method: string, params: Params, signal: AbortSignal): Promise<Result> {
     switch (method) {
       case "initialize": {
         const asked = params.protocolVersion;
-        const protocolVersion = typeof asked === "string" && PROTOCOL_VERSIONS.includes(asked) ? asked : PROTOCOL_VERSIONS[0];
+        const protocolVersion = asked !== undefined && PROTOCOL_VERSIONS.includes(asked) ? asked : PROTOCOL_VERSIONS[0];
         return {
           protocolVersion,
           capabilities: { tools: {}, prompts: {} },
@@ -191,10 +241,10 @@ export class StdioMcpServer {
       case "prompts/list":
         return { prompts: [...this.prompts.values()].map((p) => p.listing) };
       case "prompts/get": {
-        const prompt = this.prompts.get(String(params.name));
-        if (!prompt) throw new RpcError(INVALID_PARAMS, `Prompt ${String(params.name)} not found`);
+        const prompt = this.prompts.get(params.name);
+        if (!prompt) throw new RpcError(INVALID_PARAMS, `Prompt ${params.name} not found`);
         const parsed = prompt.schema.safeParse(params.arguments ?? {});
-        if (!parsed.success) throw new RpcError(INVALID_PARAMS, `Invalid arguments for prompt ${String(params.name)}: ${describeIssues(parsed.error)}`);
+        if (!parsed.success) throw new RpcError(INVALID_PARAMS, `Invalid arguments for prompt ${params.name}: ${describeIssues(parsed.error)}`);
         return prompt.get(parsed.data as never);
       }
       default:
@@ -202,8 +252,8 @@ export class StdioMcpServer {
     }
   }
 
-  private async callTool(params: Record<string, unknown>, signal: AbortSignal): Promise<CallToolResult> {
-    const name = String(params.name);
+  private async callTool(params: Params, signal: AbortSignal): Promise<CallToolResult> {
+    const name = params.name;
     const tool = this.tools.get(name);
     if (!tool) return { content: [{ type: "text", text: `Tool ${name} not found` }], isError: true };
     const parsed = tool.schema.safeParse(params.arguments ?? {});
@@ -211,11 +261,10 @@ export class StdioMcpServer {
       // a tool error, not a protocol error, so the model sees what to fix
       return { content: [{ type: "text", text: `Invalid arguments for tool ${name}: ${describeIssues(parsed.error)}` }], isError: true };
     }
-    const meta = params._meta as { progressToken?: unknown } | undefined;
-    const token = meta?.progressToken;
+    const token = params._meta?.progressToken;
     let count = 0;
     const progress =
-      typeof token === "string" || typeof token === "number"
+      token !== undefined
         ? (message: string) => {
             if (!signal.aborted) this.send({ method: "notifications/progress", params: { progressToken: token, progress: ++count, message } });
           }

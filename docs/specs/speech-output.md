@@ -151,7 +151,9 @@ replies, and paging them back in mid-reply leaves the speaker silent. At best th
 
 The model takes seconds to load and holds hundreds of MB, so it runs in its own process
 (`kokoro-worker.ts`), kept warm between turns, instead of inside the MCP server. If it crashes or leaks, the
-server starts a fresh one. `kokoroWorker` in `kokoro.ts` is the one instance.
+server starts a fresh one. `kokoroWorker` in `kokoro.ts` is the one instance. Both sides speak line JSON,
+defined once in `kokoro-protocol.ts`: each reads a line through `parseRequest` or `parseReply` and drops one
+that doesn't fit.
 
 The server passes settings through the environment: `KOKORO_DIR`, `KOKORO_DTYPE`, `KOKORO_VOICE`,
 `KOKORO_SPEED`, and `KOKORO_ALLOW_DOWNLOAD`, which is `1` only during an install the user agreed to. An

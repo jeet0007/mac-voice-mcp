@@ -2,7 +2,7 @@
 import { existsSync } from "node:fs";
 import { lockIfFree, play } from "./audio/device.js";
 import { CONFIG, debug, IS_MAC } from "./config.js";
-import { sleep } from "./proc.js";
+import { errorMessage, sleep } from "./proc.js";
 
 export type Cue = "open" | "close" | "no-speech" | "error";
 
@@ -84,7 +84,7 @@ export async function announceError(kind: SpokenError, opts: { now?: number } = 
   try {
     await sayBuiltIn(line);
   } catch (err) {
-    debug("spoken error line failed:", err instanceof Error ? err.message : err);
+    debug("spoken error line failed:", errorMessage(err));
     return { spoken: false, line, repeat: false, toned };
   }
   lastSpoken.set(kind, now);
@@ -117,7 +117,7 @@ export async function sayLine(line: string): Promise<boolean> {
     await sayBuiltIn(line);
     return true;
   } catch (err) {
-    debug("spoken line failed:", err instanceof Error ? err.message : err);
+    debug("spoken line failed:", errorMessage(err));
     return false;
   }
 }

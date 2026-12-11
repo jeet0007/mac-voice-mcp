@@ -5,7 +5,7 @@ import { describeRecorder, findRecorder } from "./audio/device.js";
 import { CONFIG, IS_MAC, IS_MACOS_15, IS_WIN, log, settingsSet } from "./config.js";
 import { installKokoro, isKokoroInstalled, isKokoroModelPresent, KOKORO_SIZES_MB, kokoroDtype, kokoroVoiceLabel } from "./kokoro.js";
 import { downloadVadModel, ensureModel, isModelDownloading, locateModel, locateVadModel, modelSource, MODEL_SIZES_MB } from "./model.js";
-import { isExecutable, resetWhichCache, run, sleep, tail, which } from "./proc.js";
+import { errorMessage, isExecutable, resetWhichCache, run, sleep, tail, which } from "./proc.js";
 import { chooseVoice, findTts, resetVoiceChoice, VOICE_UPGRADE_HINT } from "./speech/synthesize.js";
 import { describeStt, findWhisperCli, findWhisperServer, stopWhisperServer, supportsVad } from "./stt.js";
 
@@ -74,7 +74,7 @@ function startJob(label: string, work: () => Promise<string>): Job {
       job.result = msg;
     })
     .catch((e: unknown) => {
-      job.result = `${label} failed: ${e instanceof Error ? e.message : e}`;
+      job.result = `${label} failed: ${errorMessage(e)}`;
     })
     .finally(() => {
       job.done = true;
@@ -185,7 +185,7 @@ async function checkRequirements(): Promise<Check[]> {
       });
     }
   } catch (e) {
-    checks.push({ label: "Speech model", status: "missing", detail: e instanceof Error ? e.message : String(e) });
+    checks.push({ label: "Speech model", status: "missing", detail: errorMessage(e) });
   }
 
   checks.push(

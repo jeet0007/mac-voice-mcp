@@ -3,7 +3,7 @@ import type { EngineInterface, Register, Timer } from 'claude-code'
 import * as delivery from './buddy-delivery.mjs'
 import type { DeliveryEffect, DeliveryEvent } from './buddy-delivery.mjs'
 import * as paths from './voice-paths.mjs'
-import { parseCall, parseEntry, type CallMark, type Entry } from './voice-shapes.mjs'
+import { errorMessage, parseCall, parseCallArgs, parseEntry, parseMark, parsePhase, parseSpeakArgs, type CallMark, type Entry } from './voice-shapes.mjs'
 import { IDLE_DELIVERY_NOTE, MAY_REPEAT_NOTE } from './voice-texts.mjs'
 import { CALL, SPEAK } from './voice-tools.mjs'
 
@@ -70,12 +70,7 @@ async function voiceModeDir($: EngineInterface): Promise<string | undefined> {
 
 /** Is voice-mcp listening while Claude works, for this session? */
 async function listeningHere($: EngineInterface, dir: string): Promise<boolean> {
-  try {
-    const mark = JSON.parse(await $.fs.read(paths.listeningFile(dir))) as { session?: unknown }
-    return mark.session === (await $.session.id())
-  } catch {
-    return false
-  }
+  return parseMark(await readJson($, paths.listeningFile(dir)))?.session === (await $.session.id())
 }
 
 async function userTyped($: EngineInterface): Promise<void> {
@@ -97,7 +92,7 @@ function noticeTyping($: EngineInterface): void {
     signalled = false
     if (reported) return
     reported = true
-    $.ui.toast(`voice-buddy couldn't stop the voice: ${err instanceof Error ? err.message : String(err)}`)
+    $.ui.toast(`voice-buddy couldn't stop the voice: ${errorMessage(err)}`)
   })
 }
 
@@ -120,13 +115,9 @@ function duration(s: number): string {
 async function currentMood($: EngineInterface, dir: string, call: CallHere | null): Promise<Mood | null> {
   callStartedAt = call?.owner === 'mine' || call?.owner === 'unbound' ? call.startedAt : null
   if (running > 0 || callStartedAt !== null || (await $.clock.now()) <= updateUntil) {
-    try {
-      const { phase } = JSON.parse(await $.fs.read(paths.phaseFile(dir))) as { phase?: string }
-      const known = phase ? PHASES[phase] : undefined
-      if (known) return known
-    } catch {
-      /* no phase file: between phases, or an older voice-mcp */
-    }
+    const phase = parsePhase(await readJson($, paths.phaseFile(dir))) // null between phases, or from an older voice-mcp
+    const known = phase ? PHASES[phase] : undefined
+    if (known) return known
     if (running > 0) return 'speaking'
     // The call bubble's mute button (voice-mode/mute): say so here too, so both views agree.
     if (callStartedAt !== null) return (await $.fs.exists(paths.muteFile(dir))) ? 'muted' : 'call'
@@ -194,7 +185,7 @@ async function deliver($: EngineInterface, n: number): Promise<DeliveryEvent> {
   const timeout = new AbortController()
   const submitted = $.prompt.submit({ text, asUser: true }).then(
     (r): DeliveryEvent => (r.drop === undefined ? { type: 'settled', n, outcome: 'entered' } : { type: 'settled', n, outcome: 'dropped', reason: r.drop }),
-    (err: unknown): DeliveryEvent => ({ type: 'settled', n, outcome: 'threw', reason: err instanceof Error ? err.message : String(err) }),
+    (err: unknown): DeliveryEvent => ({ type: 'settled', n, outcome: 'threw', reason: errorMessage(err) }),
   )
   const late = $.clock.sleep(delivery.SUBMIT_TIMEOUT_MS, { signal: timeout.signal }).then(
     (): DeliveryEvent => ({ type: 'settled', n, outcome: 'unknown', reason: `Claude Code didn't take it within ${delivery.SUBMIT_TIMEOUT_MS / 1000} s` }),
@@ -282,14 +273,14 @@ export const register: Register = on => {
       return await next(e)
     } finally {
       running--
-      if ((e as { listen?: unknown }).listen === false) updateUntil = (await $.clock.now()) + UPDATE_PLAYS_MS
+      if (!parseSpeakArgs(e).listen) updateUntil = (await $.clock.now()) + UPDATE_PLAYS_MS
     }
   }).catch(($, e, next) => next(e)) // never in the way of the call itself
 
   on('tool.call', { tool: CALL }, async ($, e, next) => {
     signalled = false
     const r = await next(e)
-    const action = (e as { action?: unknown }).action
+    const { action } = parseCallArgs(e)
     if (action === 'end') run($, { type: 'call.end' })
     if (action === 'start' && r.deny === undefined && !r.isError) {
       run($, { type: 'call.start' })

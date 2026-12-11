@@ -4,6 +4,7 @@ import { readFileSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { CONFIG, log } from "./config.js";
 import { buildNative, nativeBin, nativeState } from "./native-build.js";
+import { errorMessage } from "./proc.js";
 import { isAlive, voiceModeDir } from "./state/voice-mode.js";
 
 const pidFile = () => path.join(voiceModeDir(), "bubble.pid");
@@ -31,7 +32,7 @@ export function startBubble(): void {
       log(msg);
       if (wanted) launch();
     },
-    (e: unknown) => log(`couldn't rebuild the call bubble: ${e instanceof Error ? e.message : String(e)}`),
+    (e: unknown) => log(`couldn't rebuild the call bubble: ${errorMessage(e)}`),
   );
 }
 

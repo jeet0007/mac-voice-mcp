@@ -6,6 +6,8 @@ import { EFFECT_STRINGS, EVENT_STRINGS, type Effect, type Event } from "./call/e
 import { CONFIG, PKG } from "./config.js";
 import { FRAME_BYTES, wavHeader } from "./endpointer.js";
 import { SESSION_ID, TAKERS } from "./mail/types.js";
+import { parseMark } from "../hooks/voice-shapes.mjs";
+import { isJsonObject, type Json } from "./json.js";
 import { cacheRoot, readJson, stopFile } from "./state/voice-mode.js";
 
 export type FlightMode = "off" | "on" | "audio";
@@ -73,7 +75,7 @@ const STRINGS: Record<string, Record<string, Rule>> = {
   flag: { id: FLAG_ID },
 };
 
-function allowed(ev: string, field: string, value: unknown): string | null {
+function allowed(ev: string, field: string, value: Json | undefined): string | null {
   const rule = STRINGS[ev]?.[field];
   if (typeof value !== "string" || !rule) return null;
   return (Array.isArray(rule) ? rule.includes(value) : (rule as RegExp).test(value)) ? value : null;
@@ -231,7 +233,7 @@ export function flightPurge(): number {
 export interface FlightEvent {
   t: number;
   ev: string;
-  [k: string]: unknown;
+  [k: string]: Json;
 }
 
 export function recentEvents(now = Date.now(), windowMs = FLAG_WINDOW_MS): FlightEvent[] {
@@ -245,8 +247,8 @@ export function recentEvents(now = Date.now(), windowMs = FLAG_WINDOW_MS): Fligh
     }
     for (const line of text.split("\n")) {
       try {
-        const e = JSON.parse(line) as FlightEvent;
-        if (typeof e.t === "number" && e.t >= now - windowMs && e.t <= now) out.push(e);
+        const e: Json = JSON.parse(line);
+        if (isJsonObject(e) && typeof e.t === "number" && typeof e.ev === "string" && e.t >= now - windowMs && e.t <= now) out.push({ ...e, t: e.t, ev: e.ev });
       } catch {
         /* a half-written line */
       }
@@ -255,7 +257,7 @@ export function recentEvents(now = Date.now(), windowMs = FLAG_WINDOW_MS): Fligh
   return out.sort((a, b) => a.t - b.t);
 }
 
-const num = (v: unknown): number | null => (typeof v === "number" && Number.isFinite(v) ? v : null);
+const num = (v: Json | undefined): number | null => (typeof v === "number" && Number.isFinite(v) ? v : null);
 
 export function flagSummary(events: FlightEvent[]): string {
   const last = (ev: string) => [...events].reverse().find((e) => e.ev === ev);
@@ -371,6 +373,5 @@ export function flightFlag(noteIn?: string, opts: { withAudio?: boolean } = {}):
 
 export function flightStopSeen(ownStartAt: number): void {
   if (!flightEnabled()) return;
-  const stopAt = (readJson(stopFile(cacheRoot())) as { at?: unknown } | null)?.at;
-  flightEvent("stop.seen", { stopAt: num(stopAt), ownStartAt });
+  flightEvent("stop.seen", { stopAt: parseMark(readJson(stopFile(cacheRoot())))?.at ?? null, ownStartAt });
 }

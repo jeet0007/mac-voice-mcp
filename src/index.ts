@@ -6,6 +6,7 @@ import { startServer } from "./server.js";
 import { runDoctor } from "./doctor.js";
 import { flightDir, flightEnabled, flightFlag, flightMode, flightPurge, flightStatus } from "./flight.js";
 import { stopKokoro } from "./kokoro.js";
+import { errorMessage } from "./proc.js";
 import { runSetupFlow } from "./setup.js";
 import { stopWhisperServer } from "./stt.js";
 import { speakAndListen } from "./voice.js";
@@ -94,7 +95,7 @@ async function runTestCli(text?: string): Promise<number> {
     for (const note of result.notes) console.error(note);
     return result.ok ? 0 : 1;
   } catch (e) {
-    console.error(e instanceof Error ? e.message : e);
+    console.error(errorMessage(e));
     return 1;
   } finally {
     stopWhisperServer();

@@ -108,11 +108,11 @@ export function settingsSet(): Record<string, string> {
 }
 
 // stdout carries the MCP protocol, so every log line goes to stderr.
-export function log(...args: unknown[]): void {
+export function log(...args: (string | number | boolean | null | undefined)[]): void {
   console.error("[voice-mcp]", ...args);
 }
 
-export function debug(...args: unknown[]): void {
+export function debug(...args: Parameters<typeof log>): void {
   if (CONFIG.debug) log(...args);
 }
 

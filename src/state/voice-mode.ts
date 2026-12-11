@@ -1,6 +1,7 @@
 // The voice-mode state folder the server shares with the plugin hook and Voice Buddy. See docs/specs/voice-mode.md.
 import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import * as files from "../../hooks/voice-files.mjs";
+import { parseMark, type Mark } from "../../hooks/voice-shapes.mjs";
 import { CONFIG } from "../config.js";
 
 export { cacheRoot, isAlive, readJson } from "../../hooks/voice-files.mjs";
@@ -14,16 +15,16 @@ export const permissionFile = () => files.permissionFile(voiceModeDir());
 export const levelsFile = () => files.levelsFile(voiceModeDir());
 
 let ownSession: string | null = null;
-export const setOwnSession = (session: unknown): void => {
-  if (typeof session === "string" && session) ownSession = session;
+export const setOwnSession = (session: string | null): void => {
+  if (session) ownSession = session;
 };
 /** This server's window, once the hook has named it (in call.json or listening.state). */
 export const ownSessionId = (): string | null => ownSession;
 
 export function stopRequestedSince(since: number, mine: string | null = ownSession): boolean {
-  const stop = files.readJson(stopFile()) as { at?: unknown; session?: unknown } | null;
-  if (typeof stop?.at !== "number" || stop.at < since) return false;
-  if (typeof stop.session !== "string" || !stop.session || !mine) return true;
+  const stop = parseMark(files.readJson(stopFile()));
+  if (!stop || stop.at < since) return false;
+  if (!stop.session || !mine) return true;
   return stop.session === mine;
 }
 
@@ -41,8 +42,4 @@ export function showPhase(phase: string | null): void {
   }
 }
 
-export function readListening(): { at: number; session?: unknown } | null {
-  const mark = files.readJson(files.listeningFile(voiceModeDir())) as { at?: unknown; session?: unknown } | null;
-  const at = mark?.at;
-  return typeof at === "number" ? { at, session: mark?.session } : null;
-}
+export const readListening = (): Mark | null => parseMark(files.readJson(files.listeningFile(voiceModeDir())));
