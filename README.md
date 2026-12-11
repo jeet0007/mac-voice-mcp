@@ -42,10 +42,9 @@ You need a Mac (Apple Silicon recommended) and Node.js 22 or newer.
 ```
 /plugin marketplace add jeet0007/mac-voice-mcp
 /plugin install mac-voice-mcp@mac-voice-mcp
-/plugin install voice-buddy@mac-voice-mcp
 ```
 
-Voice Buddy is optional. It shows a one-line voice status above the prompt, and lets you interrupt by typing.
+The plugin includes Voice Buddy, a one-line voice status above the prompt that also lets you interrupt by typing.
 
 **Cursor or VS Code:**
 <a href="https://cursor.com/en/install-mcp?name=voice-mcp&config=eyJjb21tYW5kIjoibnB4IiwiYXJncyI6WyIteSIsIm1hYy12b2ljZS1tY3BAbGF0ZXN0Il19"><img alt="Add to Cursor" src="https://cursor.com/deeplink/mcp-install-dark.svg" height="24"></a>

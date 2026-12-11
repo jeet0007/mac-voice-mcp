@@ -14,11 +14,13 @@ server, the hook and Voice Buddy share, and the work listener. The voice turn it
 Everything lives in `<cache>/voice-mode/`. `cacheRoot` resolves `<cache>` from `VOICE_MCP_CACHE_DIR`, else
 `$XDG_CACHE_HOME/mac-voice-mcp`, else `~/.cache/mac-voice-mcp`.
 
-The shared names are defined once, in `hooks/voice-files.mjs`. It is plain Node with no build step, because an
-installed plugin has no `dist/`. The hook imports it as is. The server imports it as `../hooks/voice-files.mjs`,
-which ships in the npm package beside `dist/`. Only two TypeScript modules import it, `src/state/voice-mode.ts`
-and `src/config.ts`. `config.ts` needs `cacheRoot` before `voice-mode.ts` can load. Voice Buddy
-(`plugins/voice-buddy`) and `hooks/after-tool.sh` cannot import it. The tests pin their copies of the names.
+The shared names are defined once, in `hooks/voice-paths.mjs`. It uses no Node, so Voice Buddy's mod imports it
+too (see [voice-buddy.md](voice-buddy.md)). `hooks/voice-files.mjs` re-exports it and adds the file reads the
+server and the hook share. Both are plain JavaScript with no build step, because an installed plugin has no
+`dist/`. The hook imports them as is. The server imports `../hooks/voice-files.mjs`, which ships in the npm
+package beside `dist/`. Only two TypeScript modules import it, `src/state/voice-mode.ts` and `src/config.ts`.
+`config.ts` needs `cacheRoot` before `voice-mode.ts` can load. `hooks/after-tool.sh` cannot import it, and a
+test checks its copy of the lookup.
 
 | File | Written by | Read by | Format and meaning |
 |---|---|---|---|
@@ -82,7 +84,7 @@ Two readers hand the words to Claude.
   delivered yet.
 
 Voice Buddy is a third reader, on a call only, while Claude is idle: it hands the words over as the user's next
-message (see [call mode](call-mode.md)). It hands over only when `call.json` names its own session, read again on
+message (see [voice-buddy.md](voice-buddy.md)). It hands over only when `call.json` names its own session, read again on
 every poll. A window the call has moved away from, or whose call ended, stops polling. While `call.json` names
 no session yet (the hook hasn't added it), it waits. It claims by blanking the file before submitting, which
 the rename claim can't see; the plan to remove that race is in the call-mode spec's open work.

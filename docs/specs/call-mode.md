@@ -42,7 +42,7 @@ Claude is still writing (MCP only sees finished tool calls), telephony, cloud sp
 | Kokoro streaming playback, background speech | `kokoro.ts`, `voice.ts` | `say`, pause/resume for barge-in |
 | Stop file (typing interrupts) | `state/voice-mode.ts` | Not on a call: typing doesn't cut Claude off (a typo would) |
 | Mic lock across windows | `audio/mic.ts` | Held for the whole call |
-| Phase file + Voice Buddy | `state/voice-mode.ts`, `plugins/voice-buddy` | Show "on a call" |
+| Phase file + Voice Buddy | `state/voice-mode.ts`, `hooks/register.tsx` | Show "on a call" |
 
 ## Design
 
@@ -311,7 +311,8 @@ A poll every 250 ms (`WATCH_MS`) checks the world outside the engine.
   call ends with `session-ended`. The `session` the hook adds is recorded as this window's own, so another
   window's typing cannot stop the call.
 - **Permission notice.** If the permission file exists, the shell removes it and says `PERMISSION_NOTICE`.
-- **Inbox.** Voice Buddy hands entries over only while `call.json` names its own window. A poll that starts while
+- **Inbox.** Voice Buddy hands entries over only while `call.json` names its own window (its rules:
+  [voice-buddy.md](voice-buddy.md#idle-delivery)). A poll that starts while
   another is still reading the inbox skips, so words are submitted once. A submit Claude Code drops (`{drop}`) counts
   as failed: the entries are put back and a toast says why. Voice Buddy blanks an inbox entry once it has handed it to Claude, so the shell deletes empty
   files and nothing is kept. When no `.json` entry is left and the engine has words undelivered, it sends
