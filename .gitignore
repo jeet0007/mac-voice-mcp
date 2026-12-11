@@ -9,7 +9,8 @@ test-output.log
 trufflehog-findings.json
 # Local Claude Code settings from testing the plugin
 .claude/
-# Written by Claude Code for editors when it loads a mod from a folder
+# Written by Claude Code for editors when it loads a mod from a folder (plugins/voice-buddy: before 0.13)
+.claude-plugin/types/
 plugins/*/tsconfig.json
 local-test-results/
 

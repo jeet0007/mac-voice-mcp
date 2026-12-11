@@ -59,15 +59,18 @@ test('the stop file is found the way voice-mcp finds its cache, under any tool s
     await clock.settle()
     return { result: {} }
   })
-  for (const e of [
+  const envs: Array<Record<string, string>> = [
     { VOICE_MCP_CACHE_DIR: '/c', XDG_CACHE_HOME: '/x', HOME: '/home/me' },
     { XDG_CACHE_HOME: '/x', HOME: '/home/me' },
     { HOME: '/home/me' },
-  ]) {
+    { VOICE_MCP_CACHE_DIR: ' /c ', HOME: '/home/me' }, // trimmed, as the server does
+    { VOICE_MCP_CACHE_DIR: '  ', HOME: '/home/me' },
+  ]
+  for (const e of envs) {
     env = e
     await $.tool.call({ tool: 'mcp__voice-mcp__speak_and_listen', text_to_speak: 'Hi' } as never)
   }
-  expect(writes).toEqual(['/c/voice-mode/stop', '/x/mac-voice-mcp/voice-mode/stop', STOP])
+  expect(writes).toEqual(['/c/voice-mode/stop', '/x/mac-voice-mcp/voice-mode/stop', STOP, '/c/voice-mode/stop', STOP])
 })
 
 test('if the stop file cannot be written, a toast says so once, and typing carries on', async ($, on) => {
@@ -141,7 +144,7 @@ test('a spoken update still playing is stopped by typing, for 30 s after its cal
 // --- The buddy -------------------------------------------------------------------------------
 
 const BAND = {
-  plugin: 'voice-buddy',
+  plugin: 'mac-voice-mcp',
   component: 'AbovePrompt',
   props: { hasSurvey: false, isWorking: true, maxRows: 10, bodyColumns: 80, scroll: { offset: 0, bodyRows: 10 }, view: {} },
 } as const

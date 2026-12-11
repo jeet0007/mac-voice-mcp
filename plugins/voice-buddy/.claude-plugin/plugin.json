@@ -1,7 +1,7 @@
 {
   "name": "voice-buddy",
-  "version": "0.3.1",
-  "description": "Companion to Mac Voice for Claude Code: a one-line status above the prompt that shows when Claude is speaking or listening, typing that interrupts the voice at once, and on a call it hands what you say to Claude while it waits.",
+  "version": "0.4.0",
+  "description": "Now part of Mac Voice (mac-voice-mcp), which has the voice status, typing to interrupt and call delivery built in. This plugin does nothing any more: uninstall it with /plugin uninstall voice-buddy@mac-voice-mcp.",
   "author": {
     "name": "Jeet"
   },

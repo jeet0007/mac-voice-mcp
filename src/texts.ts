@@ -1,5 +1,8 @@
 // Everything the model reads: speaking rules, server instructions, tool descriptions and prompts. See docs/specs/voice-turn.md.
 
+// The plugin hook and mod can't import dist/, so their texts live beside them.
+export { IDLE_DELIVERY_NOTE, interjectionReason, saidByVoice, STOP_REASON } from "../hooks/voice-texts.mjs";
+
 export const SPEECH_RULES = [
   "Write text_to_speak for the ear, not the screen:",
   "- 1–3 short sentences, under ~40 words; lead with the outcome, then one question.",

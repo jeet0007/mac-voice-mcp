@@ -1,5 +1,8 @@
 {
   "description": "Keeps a voice conversation in voice, and passes on what you say to Claude while it works (\"Claude, …\"): answers come by voice until you type or say stop.",
+  "modules": [
+    "./register.tsx"
+  ],
   "hooks": {
     "PostToolUse": [
       {

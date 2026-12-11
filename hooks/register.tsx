@@ -1,45 +1,13 @@
-/**
- * voice-buddy, a companion to Mac Voice in Claude Code:
- *
- * 1. The buddy: a one-line status above the prompt while voice is on in this window, showing what
- *    the voice turn is doing (speaking, listening, transcribing, waiting
- *    for the mic, or listening for "Claude, …" while Claude works). It reads voice-mcp's
- *    voice-mode/phase.json, and only while this window's voice turn runs.
- *
- * 2. Type to interrupt: when you start typing during a Mac Voice turn, Claude stops talking and
- *    listening at once. Without it, what you type waits until the turn ends (up to the 15-second
- *    wait for speech).
- *
- * How: at your first keystroke while this session's voice-mcp may be speaking or listening, this
- * writes {"at": <ms>} to voice-mcp's stop file (~/.cache/mac-voice-mcp/voice-mode/stop). voice-mcp
- * checks it ten times a second, stops, and tells Claude to wait for your typed message.
- *
- * "May be speaking or listening" is any of:
- * - a speak_and_listen call of this session is running;
- * - one with listen: false ("give me a minute") returned in the last 30 s, still playing in the background;
- * - voice-mcp's plugin hook marked this session as listening while Claude works ("Claude, …");
- *
- * 3. On a call, while Claude is idle: what you say waits in voice-mcp's inbox, and nothing would
- *    read it until Claude's next tool call. This hands each utterance to Claude as a new message
- *    ($.prompt.submit as you), polling the inbox between turns. It tells Claude so right after the
- *    call starts, so Claude ends its turns normally instead of waiting in listen. The buddy shows
- *    the call's duration ("Muted" while the call bubble has it muted), and speaking and listening
- *    as usual.
- *
- * Early-access API (Claude Code mods): if a Claude Code update breaks it, voice keeps working and
- * Esc still interrupts.
- */
+// Voice Buddy, the mod half of the plugin: the voice band, type to interrupt, and idle delivery on a call. See docs/specs/voice-buddy.md.
 import type { EngineInterface, Register, Timer } from 'claude-code'
+import * as paths from './voice-paths.mjs'
+import { IDLE_DELIVERY_NOTE } from './voice-texts.mjs'
 
 /** voice-mcp's tools, under any server scope: plugin, user or project. */
 const SPEAK = /(^|__)speak_and_listen$/
 const CALL = /(^|__)call$/
 /** How often, on a call with Claude idle, the inbox is checked. */
 const INBOX_POLL_MS = 150
-/** Added to the call start result: Claude reads it after the call rules. */
-const IDLE_DELIVERY_NOTE =
-  'Voice Buddy is on in this window: whatever the user says on the call while you are idle is handed to you ' +
-  'as a new message from them. So end your turns normally and do not call listen to wait for them.'
 /** How long a spoken update (listen: false) may still be playing after its call returned. */
 const UPDATE_PLAYS_MS = 30_000
 
@@ -74,20 +42,20 @@ const LABELS: Record<Mood, string> = {
 }
 const PHASES: Record<string, Mood> = { speaking: 'speaking', listening: 'listening', transcribing: 'transcribing', waiting: 'waiting' }
 
-/** voice-mcp's cache folder, resolved the way voice-mcp and its hook resolve it. */
+/** voice-mcp's voice-mode folder, resolved the way the server and the hook resolve it. */
 async function voiceModeDir($: EngineInterface): Promise<string | undefined> {
-  const dir = await $.env.get('VOICE_MCP_CACHE_DIR')
-  if (dir) return `${dir}/voice-mode`
-  const xdg = await $.env.get('XDG_CACHE_HOME')
-  if (xdg) return `${xdg}/mac-voice-mcp/voice-mode`
-  const home = await $.env.get('HOME')
-  return home ? `${home}/.cache/mac-voice-mcp/voice-mode` : undefined
+  const root = paths.cacheRoot({
+    VOICE_MCP_CACHE_DIR: await $.env.get('VOICE_MCP_CACHE_DIR'),
+    XDG_CACHE_HOME: await $.env.get('XDG_CACHE_HOME'),
+    HOME: await $.env.get('HOME'),
+  })
+  return root === undefined ? undefined : paths.voiceModeDir(root)
 }
 
 /** Is voice-mcp listening while Claude works, for this session? */
 async function listeningHere($: EngineInterface, dir: string): Promise<boolean> {
   try {
-    const mark = JSON.parse(await $.fs.read(`${dir}/listening.state`)) as { session?: unknown }
+    const mark = JSON.parse(await $.fs.read(paths.listeningFile(dir))) as { session?: unknown }
     return mark.session === (await $.session.id())
   } catch {
     return false
@@ -101,7 +69,7 @@ async function userTyped($: EngineInterface): Promise<void> {
   if (!dir) throw new Error('no HOME to find voice-mcp in')
   if (running === 0 && now > updateUntil && !(await listeningHere($, dir))) return
   signalled = true
-  await $.fs.write(`${dir}/stop`, JSON.stringify({ at: now, session: await $.session.id() }))
+  await $.fs.write(paths.stopFile(dir), JSON.stringify({ at: now, session: await $.session.id() }))
 }
 
 /**
@@ -123,7 +91,7 @@ type CallHere = { owner: 'none' } | { owner: 'other' } | { owner: 'mine' | 'unbo
 async function callHere($: EngineInterface, dir: string): Promise<CallHere> {
   let call: { session?: unknown; startedAt?: unknown }
   try {
-    call = JSON.parse(await $.fs.read(`${dir}/call.json`))
+    call = JSON.parse(await $.fs.read(paths.callFile(dir)))
   } catch {
     return { owner: 'none' }
   }
@@ -157,7 +125,7 @@ async function currentMood($: EngineInterface): Promise<Mood | null> {
   callStartedAt = await callStart($, dir)
   if (running > 0 || callStartedAt !== null || (await $.clock.now()) <= updateUntil) {
     try {
-      const { phase } = JSON.parse(await $.fs.read(`${dir}/phase.json`)) as { phase?: string }
+      const { phase } = JSON.parse(await $.fs.read(paths.phaseFile(dir))) as { phase?: string }
       const known = phase ? PHASES[phase] : undefined
       if (known) return known
     } catch {
@@ -165,7 +133,7 @@ async function currentMood($: EngineInterface): Promise<Mood | null> {
     }
     if (running > 0) return 'speaking'
     // The call bubble's mute button (voice-mode/mute): say so here too, so both views agree.
-    if (callStartedAt !== null) return (await $.fs.exists(`${dir}/mute`)) ? 'muted' : 'call'
+    if (callStartedAt !== null) return (await $.fs.exists(paths.muteFile(dir))) ? 'muted' : 'call'
   }
   return (await listeningHere($, dir)) ? 'standby' : null
 }
@@ -203,7 +171,7 @@ async function deliverInbox($: EngineInterface): Promise<void> {
     // Another window's call, or none: the words aren't for this window, even if the call was here before.
     if (call.owner === 'none' || call.owner === 'other') return leaveCall()
     if (call.owner === 'unbound') return
-    const entries = await readInbox($, `${dir}/inbox`)
+    const entries = await readInbox($, paths.inboxDir(dir))
     if (!entries.length) return
     // Blanked before submitting, so the hook can't hand the same words over again mid-turn.
     // voice-mcp removes the blank files.
@@ -226,7 +194,7 @@ async function resumeCall($: EngineInterface): Promise<void> {
   const dir = await voiceModeDir($)
   if (!dir) return
   try {
-    const call = JSON.parse(await $.fs.read(`${dir}/call.json`)) as { session?: unknown }
+    const call = JSON.parse(await $.fs.read(paths.callFile(dir))) as { session?: unknown }
     if (call.session !== (await $.session.id())) return
   } catch {
     return // no call

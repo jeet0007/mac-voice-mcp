@@ -8,7 +8,7 @@ export { cacheRoot, isAlive, readJson } from "../../hooks/voice-files.mjs";
 
 export const voiceModeDir = () => files.voiceModeDir(CONFIG.cacheDir);
 export const inboxDir = () => files.inboxDir(voiceModeDir());
-export const stopFile = (root = CONFIG.cacheDir) => path.join(files.voiceModeDir(root), "stop");
+export const stopFile = (root = CONFIG.cacheDir) => files.stopFile(files.voiceModeDir(root));
 
 export const callFile = () => files.callFile(voiceModeDir());
 export const muteFile = () => files.muteFile(voiceModeDir());
@@ -29,7 +29,7 @@ export function stopRequestedSince(since: number, mine: string | null = ownSessi
 
 export function showPhase(phase: string | null): void {
   if (!CONFIG.phaseFile) return;
-  const file = path.join(voiceModeDir(), "phase.json");
+  const file = files.phaseFile(voiceModeDir());
   try {
     if (phase === null) rmSync(file, { force: true });
     else {

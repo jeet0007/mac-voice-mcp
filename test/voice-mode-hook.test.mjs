@@ -6,7 +6,8 @@ import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
-import { cacheRoot, callFile, inboxDir, listeningFile, muteFile, permissionFile, voiceModeDir } from "../hooks/voice-files.mjs";
+import { cacheRoot, callFile, inboxDir, listeningFile, muteFile, permissionFile, phaseFile, stopFile, voiceModeDir } from "../hooks/voice-files.mjs";
+import * as paths from "../hooks/voice-paths.mjs";
 import { handle, heardUser, NOT_HEARD_PREFIXES, STOP_REASON } from "../hooks/voice-mode-lib.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
@@ -180,23 +181,23 @@ test("the shell check looks in the same inbox as the hook, wherever the cache is
   }
 });
 
-test("Voice Buddy finds the same voice-mode folder, files and tools as the server and hook", async () => {
-  const buddy = readFileSync(path.join(ROOT, "plugins", "voice-buddy", "hooks", "register.tsx"), "utf8");
-  // Run its folder lookup (the body has no types) against a fake engine.
-  const body = /async function voiceModeDir\([^)]*\)[^{]*\{([\s\S]*?)\n\}/.exec(buddy)[1];
-  const lookup = new (async () => {}).constructor("$", body);
+test("the server, the hook and Voice Buddy resolve the same voice-mode files", () => {
+  // test/voice-buddy.test.tsx checks the mod lands its stop file at these same paths.
   const home = os.homedir();
-  for (const env of [{ VOICE_MCP_CACHE_DIR: "/c" }, { XDG_CACHE_HOME: "/x" }, { HOME: home }]) {
-    const $ = { env: { get: async (k) => env[k] } };
-    assert.equal(await lookup($), voiceModeDir(cacheRoot(env)), JSON.stringify(env));
+  for (const [env, dir] of [
+    [{ VOICE_MCP_CACHE_DIR: "/c", XDG_CACHE_HOME: "/x" }, "/c/voice-mode"],
+    [{ VOICE_MCP_CACHE_DIR: " /c " }, "/c/voice-mode"],
+    [{ VOICE_MCP_CACHE_DIR: "  ", XDG_CACHE_HOME: "/x" }, "/x/mac-voice-mcp/voice-mode"],
+    [{}, `${home}/.cache/mac-voice-mcp/voice-mode`],
+  ]) {
+    assert.equal(voiceModeDir(cacheRoot(env)), dir, JSON.stringify(env));
+    assert.equal(paths.voiceModeDir(paths.cacheRoot({ ...env, HOME: home })), dir, JSON.stringify(env));
   }
-  for (const file of [listeningFile, inboxDir, callFile, muteFile]) assert.ok(buddy.includes(`\${dir}/${path.basename(file("/d"))}`), file.name);
-  const server = readFileSync(path.join(ROOT, "src", "server.ts"), "utf8");
-  for (const [name, tool] of [["SPEAK", "speak_and_listen"], ["CALL", "call"]]) {
-    assert.ok(server.includes(`registerTool(\n    "${tool}"`), `the server has no ${tool} tool`);
-    const pattern = new RegExp(new RegExp(`^const ${name} = /(.*)/$`, "m").exec(buddy)[1]);
-    for (const scope of ["mcp__plugin_mac-voice-mcp_voice-mcp__", "mcp__voice-mcp__"]) assert.match(`${scope}${tool}`, pattern);
-  }
+  assert.equal(paths.cacheRoot({}), undefined, "no HOME: the mod finds nothing");
+  assert.deepEqual(
+    [listeningFile, inboxDir, callFile, muteFile, permissionFile, stopFile, phaseFile].map((f) => f("/d")),
+    ["/d/listening.state", "/d/inbox", "/d/call.json", "/d/mute", "/d/permission", "/d/stop", "/d/phase.json"],
+  );
 });
 
 // --- Talking while Claude works --------------------------------------------------------------

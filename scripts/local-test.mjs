@@ -32,7 +32,7 @@ import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
-import { cacheRoot, voiceModeDir } from "../hooks/voice-files.mjs";
+import { cacheRoot, stopFile, voiceModeDir } from "../hooks/voice-files.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const run = promisify(execFile);
@@ -78,7 +78,7 @@ const LONG_REPLY =
   "This is a long reply to test typing to interrupt. It keeps going for a while, so there is time to type. " +
   "If you hear this whole sentence, the interrupt did not work.";
 
-const STOP_FILE = path.join(voiceModeDir(cacheRoot()), "stop");
+const STOP_FILE = stopFile(voiceModeDir(cacheRoot()));
 
 /**
  * The "listening" phase is reported before the mic is open: the recorder starts, warms up for 250 ms,
