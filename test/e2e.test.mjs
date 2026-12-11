@@ -4,7 +4,7 @@
  */
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { copyFileSync, mkdtempSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync, existsSync, lstatSync, readlinkSync, symlinkSync } from "node:fs";
+import { copyFileSync, mkdtempSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync, existsSync, lstatSync, readlinkSync, symlinkSync } from "node:fs";
 import { createHash } from "node:crypto";
 import os from "node:os";
 import path from "node:path";
@@ -727,7 +727,7 @@ const markListening = (sb) => {
 const inboxTexts = (sb) => {
   const dir = path.join(voiceModeDir(sb), "sessions");
   const boxes = existsSync(dir) ? readdirSync(dir).map((s) => path.join(dir, s, "inbox")).filter((d) => existsSync(d)) : [];
-  return boxes.flatMap((box) => readdirSync(box).map((f) => JSON.parse(readFileSync(path.join(box, f), "utf8")).text));
+  return boxes.flatMap((box) => readdirSync(box).filter((f) => f.endsWith(".json")).map((f) => JSON.parse(readFileSync(path.join(box, f), "utf8")).text));
 };
 /** What the plugin hook does after call start in `session`'s window: name it in call.json. */
 const bindCall = (sb, session = "s1") =>
@@ -1212,13 +1212,12 @@ test("on headphones a call keeps the mic open while Claude speaks (full duplex);
   }
 });
 
-test("a call with the flight recorder on: call.json tells Voice Buddy, and the log says who took the words, never what they were", async () => {
+test("a call with the flight recorder on: the log says who took the words, never what they were", async () => {
   const sb = sandbox();
   fakeModel(path.join(sb.home, ".cache", "mac-voice-mcp", "models"));
   const { client } = await connect(sb.env({ STUB_SCENARIO: "call", VOICE_MCP_FLIGHT_RECORDER: "on" }));
   try {
     await client.callTool({ name: "call", arguments: { action: "start" } });
-    assert.equal(JSON.parse(readFileSync(callFile(sb), "utf8")).flight, true);
     bindCall(sb);
     assert.equal((await client.callTool({ name: "listen", arguments: {} })).content[0].text, "Stub transcript from the server.");
     await client.callTool({ name: "call", arguments: { action: "end" } });
@@ -1422,41 +1421,21 @@ test("on speakers with VOICE_MCP_AUDIO=process (half duplex) talking over Claude
   }
 });
 
-test("Voice Buddy's hand-off: the server grants waiting words within one poll of Claude going idle, and never to another window", async () => {
+test("Voice Buddy's hand-off: a call's words land only in the holding window's mailbox, and a claim there takes them once", async () => {
   const sb = sandbox();
   fakeModel(path.join(sb.home, ".cache", "mac-voice-mcp", "models"));
   const { client } = await connect(sb.env({ STUB_SCENARIO: "call" }));
   try {
     await client.callTool({ name: "call", arguments: { action: "start" } });
-    const { startedAt } = JSON.parse(readFileSync(callFile(sb), "utf8"));
     bindCall(sb);
-    const box = path.join(voiceModeDir(sb), "sessions", "s1");
-    const grant = path.join(box, "grant.json");
-    /** What Voice Buddy in window s1 writes at a turn edge or after a grant. */
-    const report = (seq, fields) => {
-      mkdirSync(box, { recursive: true });
-      writeFileSync(path.join(box, "buddy.json"), JSON.stringify({ epoch: startedAt, seq, turn: "busy", taking: null, done: 0, outcome: null, ...fields }));
-    };
-    report(1, {}); // Claude is mid-turn: the words wait for the hook
+    const inbox = path.join(voiceModeDir(sb), "sessions", "s1", "inbox");
     assert.ok(await waitFor(() => inboxTexts(sb).length > 0), "the first utterance waits in s1's mailbox");
-    assert.equal(existsSync(grant), false);
-
-    report(2, { turn: "idle" }); // the turn ended
-    const t = Date.now();
-    while (!existsSync(grant) && Date.now() - t < 3000) await new Promise((r) => setTimeout(r, 5));
-    const handOff = Date.now() - t;
-    console.log(`idle hand-off, server side: ${handOff} ms (one 250 ms poll; Voice Buddy then reads the grant within 150 ms)`);
-    assertQuick(t, 400);
-    const granted = JSON.parse(readFileSync(grant, "utf8"));
-    assert.deepEqual({ ...granted, at: 0 }, { epoch: startedAt, n: 1, text: "Stub transcript from the server.", at: 0 });
-    assert.deepEqual(inboxTexts(sb), [], "granted words left the mailbox, so the hook can't hand them over again");
-
-    report(3, { taking: 1 });
-    report(4, { turn: "idle", done: 1, outcome: "entered" });
-    assert.ok(await waitFor(() => !existsSync(grant), 1000), "settled once entered");
-    // Idle already when the second utterance lands: granted at once, with no mailbox stop.
-    assert.ok(await waitFor(() => existsSync(grant), 6000), "the second utterance was granted");
-    assert.deepEqual(JSON.parse(readFileSync(grant, "utf8")).n, 2);
+    // What Voice Buddy in window s1 does while Claude is idle: claim by rename, hand over, remove.
+    const [name] = readdirSync(inbox).filter((n) => n.endsWith(".json"));
+    renameSync(path.join(inbox, name), path.join(inbox, `${name}.buddy.taken`));
+    assert.deepEqual(inboxTexts(sb), [], "claimed words left the mailbox, so the hook can't hand them over again");
+    rmSync(path.join(inbox, `${name}.buddy.taken`));
+    assert.ok(await waitFor(() => inboxTexts(sb).length > 0, 6000), "the next utterance lands in the same mailbox");
     assert.deepEqual(readdirSync(path.join(voiceModeDir(sb), "sessions")), ["s1"], "no other window has a mailbox");
   } finally {
     await client.close();

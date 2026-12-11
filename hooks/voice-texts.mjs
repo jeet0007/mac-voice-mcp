@@ -21,3 +21,6 @@ export function interjectionReason(texts, { call = false } = {}) {
 export const IDLE_DELIVERY_NOTE =
   "Voice Buddy is on in this window: whatever the user says on the call while you are idle is handed to you " +
   "as a new message from them. So end your turns normally and do not call listen to wait for them.";
+
+/** Before words Voice Buddy may have handed over already: it lost track of them in a reload or a hung submit. */
+export const MAY_REPEAT_NOTE = "(voice-mcp note: this may repeat a message you already got from the user; don't act on it twice) ";

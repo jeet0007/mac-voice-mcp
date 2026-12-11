@@ -14,5 +14,5 @@ export function phaseFile(dir: string): string;
 export function sessionName(session: string): string;
 export function mailbox(dir: string, session: string): string;
 export function mailInbox(dir: string, session: string): string;
-export function grantFile(dir: string, session: string): string;
-export function buddyFile(dir: string, session: string): string;
+export const BUDDY_CLAIM: string;
+export const INBOX_MAX_AGE_MS: number;
