@@ -4,7 +4,7 @@ import { call } from "./call/session.js";
 import { CONFIG, DEFAULT_LISTEN_SECONDS, log, MAX_LISTEN_SECONDS, MAX_SPEAK_CHARS, PKG } from "./config.js";
 import { flightEnabled, flightFlag, flightMode, startFlight } from "./flight.js";
 import { stopKokoro } from "./kokoro.js";
-import { takeInbox } from "./state/voice-mode.js";
+import { take } from "./mail/mailroom.js";
 import { interjectionNote, workListener } from "./worklisten.js";
 import { type CallToolResult, StdioMcpServer } from "./mcp.js";
 import { locateModel } from "./model.js";
@@ -151,7 +151,7 @@ export function createServer(): StdioMcpServer {
       const speech = prepareSpeech(text, { maxWords: CONFIG.maxSpeakWords, maxChars: MAX_SPEAK_CHARS });
       try {
         const notes = await call.say(speech.text);
-        const said = interjectionNote(takeInbox());
+        const said = interjectionNote(take());
         return reply(SAID, [...speech.notes, ...notes, ...(said ? [said] : [])]);
       } catch (err) {
         return failed("say", err);

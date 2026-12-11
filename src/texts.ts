@@ -158,3 +158,8 @@ export const CALL_PROMPT = [
   "",
   SPEECH_RULES.replace("text_to_speak", "text"),
 ].join("\n");
+
+/** Before words requeued from a grant Voice Buddy may have submitted after all. */
+export const MAY_REPEAT_NOTE = "(voice-mcp note: this may repeat a message you already got from the user; don't act on it twice) ";
+/** Said on the call when Voice Buddy failed twice to hand the user's words to idle Claude. */
+export const DELIVERY_FAILED_NOTICE = "Claude didn't get that on screen. It will hear you when it next listens.";

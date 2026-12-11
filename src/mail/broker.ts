@@ -24,7 +24,7 @@ function polled(s: MailState, e: MailEvent & { type: "polled" }): Step {
   const fx: MailEffect[] = [];
   let requeued = false;
   const requeue = (suspect: boolean) => {
-    fx.push({ type: "requeue", n: s.grant!.n, suspect });
+    fx.push({ type: "requeue", n: s.grant!.n, to: s.grant!.to, suspect });
     if (s.holder) fx.push({ type: "address", to: s.holder });
     requeued = true;
     s = { ...s, grant: null };
@@ -35,7 +35,7 @@ function polled(s: MailState, e: MailEvent & { type: "polled" }): Step {
     s = { ...s, holder: e.holder, courier: unlessBroken(s, "unknown"), seq: 0 };
     if (g?.taken) fx.push({ type: "settle", n: g.n, to: g.to });
     else if (g) {
-      fx.push({ type: "requeue", n: g.n, suspect: true });
+      fx.push({ type: "requeue", n: g.n, to: g.to, suspect: true });
       requeued = true;
     }
     s = { ...s, grant: null };

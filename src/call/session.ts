@@ -1,5 +1,5 @@
 // The call session shell: audio, transcripts, files and timers around the pure call engine. See docs/specs/call-mode.md.
-import { existsSync, mkdirSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { openAudio, type AudioSession } from "../audio/device.js";
@@ -13,9 +13,10 @@ import { LiveTranscript } from "../live-transcript.js";
 import { ensureModel } from "../model.js";
 import { CancelledError, sleep } from "../proc.js";
 import { speak, type Reply } from "../speech/replies.js";
-import { addToInbox, callFile, inboxDir, levelsFile, muteFile, permissionFile, readJson, setOwnSession, showPhase, takeInbox, voiceModeDir, type InboxEntry } from "../state/voice-mode.js";
+import { CallMail, take, type Entry } from "../mail/mailroom.js";
+import { callFile, levelsFile, muteFile, permissionFile, readJson, setOwnSession, showPhase, voiceModeDir } from "../state/voice-mode.js";
 import { partialsAvailable, prewarm, transcribeBuffer, transcribePartial } from "../stt.js";
-import { PERMISSION_NOTICE } from "../texts.js";
+import { DELIVERY_FAILED_NOTICE, PERMISSION_NOTICE } from "../texts.js";
 import { trackSpeaking } from "../voice.js";
 import { initial, nextWake, step } from "./engine/step.js";
 import type { Effect, EndReason, Event, SayId, State, UtteranceId } from "./engine/types.js";
@@ -71,6 +72,7 @@ export class Call {
   private laterNotes: string[] = [];
   private sttError = "";
   private wakers = new Set<() => void>();
+  private mail: CallMail | null = null;
 
   get on(): boolean {
     return this.engine.phase === "on";
@@ -92,6 +94,7 @@ export class Call {
     this.engine = initial({ interrupt: session.interrupt, thinkingTick: CONFIG.callThinkingSound, idleMs: IDLE_MS }, startedAt);
     mkdirSync(voiceModeDir(), { recursive: true });
     writeFileSync(callFile(), JSON.stringify({ pid: process.pid, startedAt, duplex }));
+    this.mail = new CallMail(startedAt, () => this.notice(DELIVERY_FAILED_NOTICE));
     this.watch = setInterval(() => this.poll(), WATCH_MS);
     this.arm();
     startBubble();
@@ -124,10 +127,10 @@ export class Call {
     return this.laterNotes.splice(0);
   }
 
-  async listen(ms: number, signal?: AbortSignal): Promise<InboxEntry[]> {
+  async listen(ms: number, signal?: AbortSignal): Promise<Entry[]> {
     const deadline = Date.now() + ms;
     for (;;) {
-      const said = takeInbox();
+      const said = take();
       if (said.length || !this.on) return said;
       const left = deadline - Date.now();
       if (left <= 0 || signal?.aborted) return [];
@@ -197,7 +200,7 @@ export class Call {
         const interrupted = cut ? `(You interrupted Claude after: '${heardSoFar(this.says.get(cut.say)!.text, cut.playedMs)}') ` : "";
         const missed = effect.missed ? `${missedNote(effect.missed, this.sttError)} ` : "";
         sendToBubble({ type: "final", text: transcript }); // display only: the notes are for Claude
-        addToInbox(missed + interrupted + transcript);
+        this.mail?.post(missed + interrupted + transcript);
         for (const wake of this.wakers) wake();
         return;
       }
@@ -248,7 +251,8 @@ export class Call {
     this.session = null;
     clearInterval(this.watch);
     ctl!.abort();
-    takeInbox();
+    this.mail?.close();
+    this.mail = null;
     rmSync(callFile(), { force: true });
     rmSync(muteFile(), { force: true });
     rmSync(levelsFile(), { force: true });
@@ -341,23 +345,20 @@ export class Call {
     setOwnSession(mark.session); // the hook added it: this window's session, so another window's typing can't stop us
     if (existsSync(permissionFile())) {
       rmSync(permissionFile(), { force: true });
-      void this.say(PERMISSION_NOTICE).then(
-        (notes) => this.laterNotes.unshift(...notes),
-        (e: unknown) => log(`call: couldn't say the permission notice: ${e instanceof Error ? e.message : String(e)}`),
-      );
+      this.notice(PERMISSION_NOTICE);
     }
-    // Voice Buddy blanks an inbox entry once it has handed it to Claude: nothing is kept.
-    let waiting = false;
-    try {
-      for (const name of readdirSync(inboxDir())) {
-        const file = path.join(inboxDir(), name);
-        if (statSync(file).size === 0) rmSync(file, { force: true });
-        else if (name.endsWith(".json")) waiting = true;
-      }
-    } catch {
-      // no inbox yet
-    }
-    if (this.engine.undelivered && !waiting) this.dispatch({ type: "inbox.drained" });
+    this.mail?.poll(typeof mark.session === "string" && mark.session ? mark.session : null);
+    if (!this.mail?.waiting) {
+      if (this.engine.undelivered) this.dispatch({ type: "inbox.drained" });
+    } else for (const wake of this.wakers) wake();
+  }
+
+  // Said on the call, between Claude's own says.
+  private notice(text: string): void {
+    void this.say(text).then(
+      (notes) => this.laterNotes.unshift(...notes),
+      (e: unknown) => log(`call: couldn't say a notice: ${e instanceof Error ? e.message : String(e)}`),
+    );
   }
 }
 

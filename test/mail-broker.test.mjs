@@ -70,7 +70,7 @@ test("a grant the hook emptied first (nothing claimed) is forgotten", () => {
 test("Voice Buddy found Claude busy, or the grant gone: the words go back to the mailbox, no note", () => {
   for (const outcome of ["busy", "withdrawn"]) {
     const r = run(IDLE_S1, posted(20), polled(40, "s1", report(2, { done: 1, outcome, turn: "busy" })));
-    assert.deepEqual(r.last, [{ type: "requeue", n: 1, suspect: false }, { type: "address", to: "s1" }], outcome);
+    assert.deepEqual(r.last, [{ type: "requeue", n: 1, to: "s1", suspect: false }, { type: "address", to: "s1" }], outcome);
     assert.equal(r.state.grant, null);
   }
 });
@@ -78,9 +78,9 @@ test("Voice Buddy found Claude busy, or the grant gone: the words go back to the
 test("a dropped submit is retried once; a second drop says so out loud and leaves the words for listen or the hook", () => {
   const drop1 = polled(40, "s1", report(2, { done: 1, outcome: "dropped" }), false);
   const once = run(IDLE_S1, posted(20), drop1);
-  assert.deepEqual(once.last, [{ type: "requeue", n: 1, suspect: false }, { type: "address", to: "s1" }, { type: "grant", n: 2, to: "s1" }], "retried");
+  assert.deepEqual(once.last, [{ type: "requeue", n: 1, to: "s1", suspect: false }, { type: "address", to: "s1" }, { type: "grant", n: 2, to: "s1" }], "retried");
   const twice = run(IDLE_S1, posted(20), drop1, polled(60, "s1", report(3, { done: 2, outcome: "threw" })));
-  assert.deepEqual(twice.last, [{ type: "requeue", n: 2, suspect: false }, { type: "address", to: "s1" }, { type: "announce" }]);
+  assert.deepEqual(twice.last, [{ type: "requeue", n: 2, to: "s1", suspect: false }, { type: "address", to: "s1" }, { type: "announce" }]);
   assert.equal(twice.state.courier, "broken");
   assert.deepEqual(run(IDLE_S1, posted(20), drop1, polled(60, "s1", report(3, { done: 2, outcome: "dropped" })), polled(80, "s1", report(4), true), posted(90)).last, [{ type: "address", to: "s1" }], "no more grants on this call");
 });
@@ -99,7 +99,7 @@ test("a grant nobody took in time is withdrawn, and requeued plainly on a fresh 
   assert.deepEqual(withdrawn.state.grant.withdrawn, { at: 20 + GRANT_TIMEOUT_MS, seq: 1 });
   assert.equal(withdrawn.state.courier, "unknown", "no grant until Voice Buddy reports again");
   const fresh = polled(30 + GRANT_TIMEOUT_MS, "s1", report(2));
-  assert.deepEqual(run(IDLE_S1, posted(20), timeout, fresh).last, [{ type: "requeue", n: 1, suspect: false }, { type: "address", to: "s1" }, { type: "grant", n: 2, to: "s1" }]);
+  assert.deepEqual(run(IDLE_S1, posted(20), timeout, fresh).last, [{ type: "requeue", n: 1, to: "s1", suspect: false }, { type: "address", to: "s1" }, { type: "grant", n: 2, to: "s1" }]);
 });
 
 test("a withdrawn grant submitted late is settled, not requeued: the words reach Claude once", () => {
@@ -111,7 +111,7 @@ test("a withdrawn grant submitted late is settled, not requeued: the words reach
 
 test("a withdrawn grant with no fresh report is requeued with the may-repeat note", () => {
   const r = run(IDLE_S1, posted(20), polled(20 + GRANT_TIMEOUT_MS, "s1", report(1)), polled(20 + 2 * GRANT_TIMEOUT_MS, "s1", report(1)));
-  assert.deepEqual(r.last, [{ type: "requeue", n: 1, suspect: true }, { type: "address", to: "s1" }]);
+  assert.deepEqual(r.last, [{ type: "requeue", n: 1, to: "s1", suspect: true }, { type: "address", to: "s1" }]);
 });
 
 test("a report from another call (a stale epoch), or one already read, changes nothing", () => {
@@ -124,7 +124,7 @@ test("a report from another call (a stale epoch), or one already read, changes n
 
 test("call.json naming another window: an untaken grant is requeued with the note and new words go to the new holder", () => {
   const r = run(IDLE_S1, posted(20), polled(40, "s2", null, false));
-  assert.deepEqual(r.last, [{ type: "requeue", n: 1, suspect: true }, { type: "address", to: "s2" }]);
+  assert.deepEqual(r.last, [{ type: "requeue", n: 1, to: "s1", suspect: true }, { type: "address", to: "s2" }]);
   assert.equal(r.state.courier, "unknown");
   const taken = run(IDLE_S1, posted(20), polled(30, "s1", report(2, { taking: 1 })), polled(40, "s2"));
   assert.deepEqual(taken.last, [{ type: "settle", n: 1, to: "s1" }, { type: "address", to: "s2" }], "the first window's Voice Buddy has it");

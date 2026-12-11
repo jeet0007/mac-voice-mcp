@@ -10,54 +10,77 @@ function run(...events) {
   for (const event of events) ({ state, effects } = step(state, event));
   return { state, effects };
 }
+const EPOCH = 1_000_000;
 const START = { type: "call.start" };
-const POLL = { type: "poll" };
-const seen = (owner) => ({ type: "call.seen", owner });
-const settled = (outcome, reason) => ({ type: "submit.settled", outcome, reason });
-const TOAST = "voice-buddy can't pass on what you say while Claude is idle (a turn is running); Claude hears it at its next tool call or listen";
+const mine = (grant = null, last = null) => ({ type: "seen", at: 5_000_000, call: { epoch: EPOCH, owner: "mine" }, grant, last });
+const grant = (n, text = "use main", epoch = EPOCH) => ({ epoch, n, text });
+const report = (seq, fields = {}) => ({ type: "report", report: { epoch: EPOCH, seq, turn: "idle", taking: null, done: 0, outcome: null, ...fields } });
+const ON = [START, mine()];
 
-test("a call start watches the inbox; a poll while Claude is idle takes the one delivery slot", () => {
-  assert.deepEqual(run(START), { state: { call: "unbound", mainTurn: false, delivering: false }, effects: [{ type: "watch" }] });
-  assert.deepEqual(run(START, POLL), { state: { call: "unbound", mainTurn: false, delivering: true }, effects: [{ type: "check" }] });
-  assert.deepEqual(run(START, POLL, POLL).effects, [], "a second poll while the first waits on the disk skips");
+test("a call start watches; with no call on, a look at call.json changes nothing", () => {
+  assert.deepEqual(run(START).effects, [{ type: "watch" }]);
+  assert.deepEqual(run(mine(grant(1))), { state: initial, effects: [] });
+  assert.deepEqual(run(START, { type: "call.end" }, mine(grant(1))).effects, []);
 });
 
-test("nothing is checked with no call, during a main turn, or after a failed submit", () => {
-  assert.deepEqual(run(POLL), { state: initial, effects: [] });
-  assert.deepEqual(run(START, { type: "turn.start" }, POLL).effects, []);
-  assert.deepEqual(run(START, { type: "turn.start" }, { type: "turn.complete" }, POLL).effects, [{ type: "check" }]);
-  assert.deepEqual(run(START, POLL, seen("mine"), settled("threw", "x"), POLL).effects, []);
+test("seeing this window's call reports Claude's turn to the server, sequenced past any earlier report", () => {
+  assert.deepEqual(run(...ON).effects, [report(5_000_000)]);
+  assert.deepEqual(run(START, { type: "turn.start" }, mine()).effects, [report(5_000_000, { turn: "busy" })]);
+  assert.deepEqual(run(...ON, { type: "turn.start" }).effects, [report(5_000_001, { turn: "busy" })], "every turn edge");
+  assert.deepEqual(run(...ON, { type: "turn.start", agentId: "sub" }).effects, [], "a subagent's turn is not Claude's");
+  const reloaded = run(START, mine(null, { epoch: EPOCH, seq: 6_000_000, turn: "busy", taking: null, done: 4, outcome: "entered" }));
+  assert.deepEqual(reloaded.effects, [report(6_000_001, { done: 4, outcome: "entered" })], "after a reload: carries on from its own last report");
 });
 
-test("this window's call submits; another window's call, or none, turns delivery off", () => {
-  assert.deepEqual(run(START, POLL, seen("mine")), { state: { call: "mine", mainTurn: false, delivering: true }, effects: [{ type: "submit" }] });
-  assert.deepEqual(run(START, POLL, seen("mine"), settled("ok")).state, { call: "mine", mainTurn: false, delivering: false });
-  assert.deepEqual(run(START, POLL, seen("mine"), settled("skipped")).state, { call: "mine", mainTurn: false, delivering: false });
-  for (const owner of ["other", "none"]) assert.deepEqual(run(START, POLL, seen(owner)), { state: { call: "off", mainTurn: false, delivering: false }, effects: [] }, owner);
-  assert.deepEqual(run(START, POLL, seen("unbound")), { state: { call: "unbound", mainTurn: false, delivering: false }, effects: [] }, "waits for the hook to name a window");
-});
-
-test("a dropped or failed submit puts the words back, toasts once, and stops delivery until the next call start", () => {
-  for (const outcome of ["dropped", "threw"]) {
-    assert.deepEqual(run(START, POLL, seen("mine"), settled(outcome, "a turn is running")), {
-      state: { call: "broken", mainTurn: false, delivering: false },
-      effects: [{ type: "restore" }, { type: "toast", text: TOAST }],
-    });
+test("another window's call, or none, turns delivery off; a call no window is named for yet waits", () => {
+  for (const call of [null, { epoch: EPOCH, owner: "other" }]) {
+    const r = run(START, { type: "seen", at: 1, call, grant: null, last: null });
+    assert.deepEqual(r, { state: initial, effects: [] }, JSON.stringify(call));
   }
-  assert.deepEqual(run(START, POLL, seen("mine"), settled("dropped", "x"), START, POLL).effects, [{ type: "check" }]);
+  assert.deepEqual(run(START, { type: "seen", at: 1, call: { epoch: EPOCH, owner: "unbound" }, grant: null, last: null }).effects, []);
 });
 
-test("a call that ends mid-check hands nothing over, and a start mid-check keeps the slot taken", () => {
-  assert.deepEqual(run(START, POLL, { type: "call.end" }, seen("mine")), { state: { call: "off", mainTurn: false, delivering: false }, effects: [] });
-  assert.deepEqual(run(START, POLL, START, POLL).effects, [], "still one check at a time");
-  assert.deepEqual(run(START, POLL, seen("mine"), { type: "call.end" }, settled("threw", "a turn is running")), {
-    state: { call: "off", mainTurn: false, delivering: false },
-    effects: [{ type: "restore" }, { type: "toast", text: TOAST }],
-  });
+test("a grant while Claude is idle: report taking it first, then confirm it is still ours, then submit", () => {
+  const taking = run(...ON, mine(grant(1)));
+  assert.deepEqual(taking.effects, [report(5_000_001, { taking: 1 }), { type: "confirm", n: 1 }]);
+  assert.deepEqual(run(...ON, mine(grant(1)), { type: "confirmed", ok: true }).effects, [{ type: "submit", text: "use main" }]);
+  const entered = run(...ON, mine(grant(1)), { type: "confirmed", ok: true }, { type: "settled", outcome: "entered" });
+  assert.deepEqual(entered.effects, [report(5_000_002, { done: 1, outcome: "entered" })]);
+});
+
+test("the same grant seen by two overlapping polls is submitted once", () => {
+  assert.deepEqual(run(...ON, mine(grant(1)), mine(grant(1))).effects, []);
+  assert.deepEqual(run(...ON, mine(grant(1)), { type: "confirmed", ok: true }, { type: "settled", outcome: "entered" }, mine(grant(1))).effects, [], "already done");
+});
+
+test("a grant seen during a main turn goes back to the server for the hook", () => {
+  assert.deepEqual(run(...ON, { type: "turn.start" }, mine(grant(1))).effects, [report(5_000_002, { turn: "busy", done: 1, outcome: "busy" })]);
+});
+
+test("a grant withdrawn, or a call moved, between reading it and submitting is reported withdrawn and not submitted", () => {
+  assert.deepEqual(run(...ON, mine(grant(1)), { type: "confirmed", ok: false }).effects, [report(5_000_002, { done: 1, outcome: "withdrawn" })]);
+});
+
+test("a grant from an earlier call (a stale epoch) is ignored", () => {
+  assert.deepEqual(run(...ON, mine(grant(1, "old words", EPOCH - 1))).effects, []);
+});
+
+test("a dropped or failed submit is reported for the server to retry, with one toast", () => {
+  for (const outcome of ["dropped", "threw"]) {
+    const r = run(...ON, mine(grant(1)), { type: "confirmed", ok: true }, { type: "settled", outcome, reason: "a turn is running" });
+    assert.deepEqual(r.effects, [report(5_000_002, { done: 1, outcome }), { type: "toast", text: "voice-buddy couldn't hand what you said to Claude (a turn is running)" }], outcome);
+  }
+});
+
+test("a new call (another epoch) starts counting grants again", () => {
+  const next = { type: "seen", at: 7_000_000, call: { epoch: EPOCH + 1, owner: "mine" }, grant: null, last: null };
+  const r = run(...ON, mine(grant(3)), { type: "confirmed", ok: true }, { type: "settled", outcome: "entered" }, START, next);
+  assert.deepEqual(r.effects, [{ type: "report", report: { epoch: EPOCH + 1, seq: 7_000_000, turn: "idle", taking: null, done: 0, outcome: null } }]);
 });
 
 test("after a failed submit, a call that ended or moved away turns delivery off", () => {
-  const broken = [START, POLL, seen("mine"), settled("threw", "x")];
-  for (const owner of ["none", "other"]) assert.deepEqual(run(...broken, seen(owner)), { state: { ...initial, call: "off" }, effects: [] }, owner);
-  assert.deepEqual(run(...broken, seen("mine")).state.call, "broken", "still this window's call: stays off until the next start");
+  const failed = [...ON, mine(grant(1)), { type: "confirmed", ok: true }, { type: "settled", outcome: "threw", reason: "x" }];
+  for (const call of [null, { epoch: EPOCH, owner: "other" }]) {
+    assert.deepEqual(run(...failed, { type: "seen", at: 1, call, grant: null, last: null }).state.call, "off", JSON.stringify(call));
+  }
 });

@@ -233,19 +233,28 @@ test('while voice-mcp listens for "Claude, …" here, the buddy says so', async 
 
 const CALL = 'mcp__plugin_mac-voice-mcp_voice-mcp__call'
 const DIR = '/home/me/.cache/mac-voice-mcp/voice-mode'
-const INBOX = `${DIR}/inbox`
+const GRANT = `${DIR}/sessions/s1/grant.json`
+const BUDDY = `${DIR}/sessions/s1/buddy.json`
+const EPOCH = 1_000_000
+const grant = (n: number, text: string, epoch = EPOCH) => JSON.stringify({ epoch, n, text, at: 1 })
 
-/** The engine on a call held by this window ('s1'): call.json names it, the inbox holds `entries`, and submits and toasts are recorded. */
-function callEngine(on: Parameters<Parameters<typeof test>[1]>[1], entries: Record<string, string>, submit: () => unknown = () => ({ text: '' })) {
+/**
+ * The engine on a call held by this window ('s1'): call.json names it. The server's grant is a file the test
+ * writes; what the mod reports to buddy.json, what it submits and what it toasts are recorded in order.
+ */
+function callEngine(on: Parameters<Parameters<typeof test>[1]>[1], submit: () => unknown = () => ({ text: '' })) {
   mock.env(on, { HOME: '/home/me' })
-  const clock = mock.clock(on, { now: 1_000_000 })
+  const clock = mock.clock(on, { now: EPOCH })
   const files: Record<string, string> = {}
-  files[`${DIR}/call.json`] = JSON.stringify({ pid: 1, session: 's1', startedAt: 1_000_000 })
-  for (const [name, text] of Object.entries(entries)) files[`${INBOX}/${name}`] = JSON.stringify({ text, at: 1 })
+  files[`${DIR}/call.json`] = JSON.stringify({ pid: 1, session: 's1', startedAt: EPOCH })
   const submitted: string[] = []
   const toasts: string[] = []
-  // Holds the inbox listing open, as a slow disk would, so overlapping polls can be tested.
+  const log: string[] = []
+  const reports = () => log.filter((l) => l.startsWith('{')).map((l) => JSON.parse(l))
+  // Holds reads of the grant open, as a slow disk would, so overlapping polls can be tested.
   const gate = { open: Promise.resolve(), wait: () => gate.open }
+  // What the server does the moment the mod reports (a withdrawal, say).
+  const server = { onReport: (_report: { taking: unknown }) => {} }
   /** sessionIdFailures: how many session id reads throw next; callReads: how often call.json was read. */
   const probe = { sessionIdFailures: 0, callReads: 0 }
   on('session.id', () => {
@@ -258,24 +267,24 @@ function callEngine(on: Parameters<Parameters<typeof test>[1]>[1], entries: Reco
   on('tool.call', () => ({ result: {} }))
   on('prompt.edit', (_, e) => ({ text: e.text, cursor: e.cursor }))
   on('fs.exists', (_, e) => ({ value: e.path in files }))
-  on('fs.list', async (_, e) => {
-    if (e.path !== INBOX) throw new Error('ENOENT')
-    await gate.wait()
-    const value = Object.keys(files).map((f) => ({ name: f.slice(INBOX.length + 1), kind: 'file' as const, size: files[f]!.length, mtimeMs: 1, isLink: false }))
-    return { value }
-  })
-  on('fs.read', (_, e) => {
+  on('fs.read', async (_, e) => {
+    if (e.path === GRANT) await gate.wait()
     if (e.path === `${DIR}/call.json`) probe.callReads++
     if (e.path in files) return { value: files[e.path]! }
     throw new Error('ENOENT')
   })
   on('fs.write', (_, e) => {
     files[e.path] = e.text
+    if (e.path === BUDDY) {
+      log.push(e.text)
+      server.onReport(JSON.parse(e.text))
+    }
     return { value: undefined }
   })
   on('prompt.submit', (_, e) => {
     const origin = e.origin as { kind?: unknown; asUser?: unknown }
     submitted.push(JSON.stringify({ text: e.text, origin: origin.kind, asUser: origin.asUser }))
+    log.push(`submit ${e.text}`)
     return submit() as never
   })
   on('ui.toast', (_, e) => {
@@ -284,11 +293,13 @@ function callEngine(on: Parameters<Parameters<typeof test>[1]>[1], entries: Reco
   })
   on('turn.start', (_, e) => ({ turnId: e.turnId }))
   on('turn.complete', (_, e) => ({ text: e.answer }))
-  return { clock, files, submitted, toasts, gate, probe }
+  return { clock, files, submitted, toasts, log, reports, gate, server, probe }
 }
 
+const report = (seq: number, fields: Record<string, unknown> = {}) => ({ epoch: EPOCH, seq, turn: 'idle', taking: null, done: 0, outcome: null, ...fields })
+
 test('call start tells Claude that Voice Buddy delivers what the user says while it is idle', async ($, on) => {
-  callEngine(on, {})
+  callEngine(on)
   const r = await $.tool.call({ tool: CALL, action: 'start' } as never)
   expect(r.context).toEqual([
     'Voice Buddy is on in this window: whatever the user says on the call while you are idle is handed to you ' +
@@ -298,60 +309,136 @@ test('call start tells Claude that Voice Buddy delivers what the user says while
   expect(again.context).toBeUndefined()
 })
 
-test('on a call with Claude idle, an inbox entry is submitted as the user and its file blanked', async ($, on) => {
-  const { clock, files, submitted } = callEngine(on, { '1000-a.json': 'use the other branch' })
+test("on a call it reports Claude idle; a grant is reported taken, then submitted as the user, then reported entered", async ($, on) => {
+  const { clock, files, submitted, log } = callEngine(on)
   await $.tool.call({ tool: CALL, action: 'start' } as never)
   await clock.advance(200)
+  expect(log).toEqual([JSON.stringify(report(EPOCH + 150))])
+  files[GRANT] = grant(1, 'use the other branch')
+  await clock.advance(150)
+  expect(log.slice(1)).toEqual([
+    JSON.stringify(report(EPOCH + 151, { taking: 1 })),
+    'submit use the other branch',
+    JSON.stringify(report(EPOCH + 152, { done: 1, outcome: 'entered' })),
+  ])
   expect(submitted).toEqual([JSON.stringify({ text: 'use the other branch', origin: 'plugin', asUser: true })])
-  expect(files[`${INBOX}/1000-a.json`]).toBe('')
-  await clock.advance(200)
+  await clock.advance(300)
   expect(submitted.length).toBe(1)
   // Handing over the user's words is not the user typing: it must not stop Claude's voice.
   expect(files[`${DIR}/stop`]).toBeUndefined()
 })
 
-test('while a main turn runs nothing is submitted; after it, the inbox is delivered oldest first', async ($, on) => {
-  const { clock, submitted } = callEngine(on, { '1001-b.json': 'and run the tests', '1000-a.json': 'use the other branch' })
+test("Claude's main turns are reported; a grant seen during one goes back to the server for the hook", async ($, on) => {
+  const { clock, files, submitted, reports } = callEngine(on)
   await $.tool.call({ tool: CALL, action: 'start' } as never)
-  await $.turn.start({ text: 'hi', turnId: 't1' } as never)
-  await clock.advance(400)
-  expect(submitted).toEqual([])
-  await $.turn.start({ text: '', turnId: 'a1', agentId: 'sub' } as never) // a subagent's turn changes nothing
-  await $.turn.complete({ answer: 'ok', durationMs: 1, isAborted: false, turnId: 't1', reason: 'answer' } as never)
   await clock.advance(200)
-  expect(submitted).toEqual([JSON.stringify({ text: 'use the other branch\nand run the tests', origin: 'plugin', asUser: true })])
+  await $.turn.start({ text: 'hi', turnId: 't1' } as never)
+  await $.turn.start({ text: '', turnId: 'a1', agentId: 'sub' } as never) // a subagent's turn changes nothing
+  files[GRANT] = grant(1, 'use the other branch')
+  await clock.advance(150)
+  expect(submitted).toEqual([])
+  await $.turn.complete({ answer: 'ok', durationMs: 1, isAborted: false, turnId: 't1', reason: 'answer' } as never)
+  await clock.settle()
+  expect(reports()).toEqual([report(EPOCH + 150), report(EPOCH + 151, { turn: 'busy' }), report(EPOCH + 152, { turn: 'busy', done: 1, outcome: 'busy' }), report(EPOCH + 153, { done: 1, outcome: 'busy' })])
 })
 
-test('if submitting fails, the entries are put back, a toast says so once, and idle delivery stops for this call', async ($, on) => {
-  const { clock, files, submitted, toasts } = callEngine(on, { '1000-a.json': 'use the other branch' }, () => {
+test('if submitting fails, it is reported for the server to retry, and a toast says why', async ($, on) => {
+  const { clock, files, submitted, toasts, reports } = callEngine(on, () => {
     throw new Error('no prompt here')
   })
   await $.tool.call({ tool: CALL, action: 'start' } as never)
+  files[GRANT] = grant(1, 'use the other branch')
   await clock.advance(200)
   expect(submitted.length).toBe(1)
-  expect(JSON.parse(files[`${INBOX}/1000-a.json`]!).text).toBe('use the other branch')
+  expect(reports().at(-1)).toEqual(report(EPOCH + 152, { done: 1, outcome: 'threw' }))
   expect(toasts.length).toBe(1)
-  expect(toasts[0]).toMatch(/^voice-buddy can't pass on what you say while Claude is idle \(.*\); Claude hears it at its next tool call or listen$/)
+  expect(toasts[0]).toMatch(/^voice-buddy couldn't hand what you said to Claude \(.+\)$/)
   await clock.advance(600)
   expect(submitted.length).toBe(1)
-  expect(toasts.length).toBe(1)
+})
+
+test('a submit Claude Code drops is reported dropped, with a toast saying why', async ($, on) => {
+  const { clock, files, submitted, toasts, reports } = callEngine(on, () => ({ drop: 'a turn is running' }))
+  await $.tool.call({ tool: CALL, action: 'start' } as never)
+  files[GRANT] = grant(1, 'use the other branch')
+  await clock.advance(200)
+  expect(submitted.length).toBe(1)
+  expect(reports().at(-1)).toEqual(report(EPOCH + 152, { done: 1, outcome: 'dropped' }))
+  expect(toasts).toEqual(["voice-buddy couldn't hand what you said to Claude (a turn is running)"])
+})
+
+test('a grant the server withdraws while the mod reports taking it is not submitted', async ($, on) => {
+  const { clock, files, submitted, server, reports } = callEngine(on)
+  server.onReport = (r) => {
+    if (r.taking === 1) delete files[GRANT] // the server's grant timed out at that moment
+  }
+  await $.tool.call({ tool: CALL, action: 'start' } as never)
+  files[GRANT] = grant(1, 'use the other branch')
+  await clock.advance(200)
+  expect(submitted).toEqual([])
+  expect(reports().at(-1)).toEqual(report(EPOCH + 152, { done: 1, outcome: 'withdrawn' }))
+})
+
+test("a grant from an earlier call, or in a window the call moved away from, is never submitted", async ($, on) => {
+  const { clock, files, submitted } = callEngine(on)
+  await $.tool.call({ tool: CALL, action: 'start' } as never)
+  files[`${DIR}/call.json`] = JSON.stringify({ pid: 1, session: 's1', startedAt: EPOCH + 5 })
+  files[GRANT] = grant(1, 'meant for the last call')
+  await clock.advance(600)
+  expect(submitted).toEqual([])
+  files[`${DIR}/call.json`] = JSON.stringify({ pid: 2, session: 's2', startedAt: EPOCH + 9 })
+  files[GRANT] = grant(2, 'meant for the other window', EPOCH + 9)
+  await clock.advance(600)
+  expect(submitted).toEqual([])
 })
 
 test("after a reload mid-call, this window's call is picked up again from call.json; another window's isn't", async ($, on) => {
-  const { clock, files, submitted } = callEngine(on, { '1000-a.json': 'are you still there' })
+  const { clock, files, submitted } = callEngine(on)
   on('session.start', (_, e) => ({ cwd: e.cwd }))
-  files[`${DIR}/call.json`] = JSON.stringify({ pid: 1, session: 's2' })
+  files[GRANT] = grant(1, 'are you still there')
+  files[`${DIR}/call.json`] = JSON.stringify({ pid: 1, session: 's2', startedAt: EPOCH })
   await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true } as never)
   await clock.advance(400)
   expect(submitted).toEqual([])
-  files[`${DIR}/call.json`] = JSON.stringify({ pid: 1, session: 's1' })
+  files[`${DIR}/call.json`] = JSON.stringify({ pid: 1, session: 's1', startedAt: EPOCH })
   await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true } as never)
   await clock.advance(400)
   expect(submitted).toEqual([JSON.stringify({ text: 'are you still there', origin: 'plugin', asUser: true })])
 })
 
+test('after a reload, a grant this window already finished is not submitted again', async ($, on) => {
+  const { clock, files, submitted } = callEngine(on)
+  on('session.start', (_, e) => ({ cwd: e.cwd }))
+  files[GRANT] = grant(1, 'only once')
+  files[BUDDY] = JSON.stringify(report(EPOCH + 5000, { done: 1, outcome: 'entered' }))
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true } as never)
+  await clock.advance(400)
+  expect(submitted).toEqual([])
+})
+
+test('once the call has ended, nothing is handed over', async ($, on) => {
+  const { clock, files, submitted } = callEngine(on)
+  await $.tool.call({ tool: CALL, action: 'start' } as never)
+  delete files[`${DIR}/call.json`]
+  files[GRANT] = grant(1, 'too late')
+  await clock.advance(600)
+  expect(submitted).toEqual([])
+})
+
+test('two polls overlapping on a slow disk hand the same words over once', async ($, on) => {
+  const { clock, files, submitted, gate } = callEngine(on)
+  let release!: () => void
+  gate.open = new Promise<void>((r) => (release = r))
+  files[GRANT] = grant(1, 'only once')
+  await $.tool.call({ tool: CALL, action: 'start' } as never)
+  await clock.advance(500) // three polls start while the first read of the grant is still pending
+  release()
+  await clock.advance(300)
+  expect(submitted).toEqual([JSON.stringify({ text: 'only once', origin: 'plugin', asUser: true })])
+})
+
 test("on a call the buddy shows it with the call's duration, and Claude speaking on it as usual", async ($, on) => {
-  const { clock, files } = callEngine(on, {})
+  const { clock, files } = callEngine(on)
   on('ui.render', ($$, e) => {
     const { Text } = $$.ui.resolve(e)
     return <Text>engine</Text>
@@ -384,26 +471,15 @@ test("on a call the buddy shows it with the call's duration, and Claude speaking
 })
 
 test("typing during a call doesn't write the stop file (a typo shouldn't cut Claude off)", async ($, on) => {
-  const { clock, files } = callEngine(on, {})
+  const { clock, files } = callEngine(on)
   await $.tool.call({ tool: CALL, action: 'start' } as never)
   await $.prompt.edit(key('h'))
   await clock.settle()
   expect(files[`${DIR}/stop`]).toBeUndefined()
 })
 
-test("a window the call moved away from doesn't hand over the user's words", async ($, on) => {
-  const { clock, files, submitted } = callEngine(on, {})
-  await $.tool.call({ tool: CALL, action: 'start' } as never)
-  files[`${DIR}/call.json`] = JSON.stringify({ pid: 2, session: 's2', startedAt: 2_000_000 })
-  const entry = JSON.stringify({ text: 'meant for the other window', at: 1 })
-  files[`${INBOX}/2000-a.json`] = entry
-  await clock.advance(600)
-  expect(submitted).toEqual([])
-  expect(files[`${INBOX}/2000-a.json`]).toBe(entry)
-})
-
 test("the buddy doesn't show another window's call as this window's", async ($, on) => {
-  const { clock, files } = callEngine(on, {})
+  const { clock, files } = callEngine(on)
   on('ui.render', ($$, e) => {
     const { Text } = $$.ui.resolve(e)
     return <Text>engine</Text>
@@ -416,49 +492,25 @@ test("the buddy doesn't show another window's call as this window's", async ($, 
   await ui.unmount()
 })
 
-test('once the call has ended, nothing is handed over', async ($, on) => {
-  const { clock, files, submitted } = callEngine(on, {})
+test('a beat that fails reading the session mid-hand-over gives the grant back, so the next grant still delivers', async ($, on) => {
+  const { clock, files, submitted, server, probe, reports } = callEngine(on)
+  server.onReport = (r) => {
+    if (r.taking === 1) probe.sessionIdFailures = 1 // the re-check before submitting can't read the session
+  }
   await $.tool.call({ tool: CALL, action: 'start' } as never)
-  delete files[`${DIR}/call.json`]
-  const entry = JSON.stringify({ text: 'too late', at: 1 })
-  files[`${INBOX}/2000-a.json`] = entry
-  await clock.advance(600)
-  expect(submitted).toEqual([])
-  expect(files[`${INBOX}/2000-a.json`]).toBe(entry)
-})
-
-test('two polls overlapping on a slow disk hand the same words over once', async ($, on) => {
-  const { clock, submitted, gate } = callEngine(on, { '1000-a.json': 'only once' })
-  let release!: () => void
-  gate.open = new Promise<void>((r) => (release = r))
-  await $.tool.call({ tool: CALL, action: 'start' } as never)
-  await clock.advance(500) // three polls start while the first listing is still pending
-  release()
-  await clock.advance(300)
-  expect(submitted).toEqual([JSON.stringify({ text: 'only once', origin: 'plugin', asUser: true })])
-})
-
-test('a submit Claude Code drops counts as failed: the words are put back and a toast says why', async ($, on) => {
-  const { clock, files, submitted, toasts } = callEngine(on, { '1000-a.json': 'use the other branch' }, () => ({ drop: 'a turn is running' }))
-  await $.tool.call({ tool: CALL, action: 'start' } as never)
+  files[GRANT] = grant(1, 'still there?')
   await clock.advance(200)
-  expect(submitted.length).toBe(1)
-  expect(JSON.parse(files[`${INBOX}/1000-a.json`]!).text).toBe('use the other branch')
-  expect(toasts).toEqual(["voice-buddy can't pass on what you say while Claude is idle (a turn is running); Claude hears it at its next tool call or listen"])
-})
-
-test('a poll whose session read fails gives the delivery slot back, so a later poll still delivers', async ($, on) => {
-  const { clock, submitted, probe } = callEngine(on, { '1000-a.json': 'still there?' })
-  await $.tool.call({ tool: CALL, action: 'start' } as never)
-  await clock.settle() // the start's own refresh, which doesn't poll
-  probe.sessionIdFailures = 1
-  await clock.advance(1000)
+  expect(submitted).toEqual([])
+  expect(reports().at(-1)).toEqual(report(EPOCH + 152, { done: 1, outcome: 'withdrawn' }))
+  files[GRANT] = grant(2, 'still there?')
+  await clock.advance(300)
   expect(submitted).toEqual([JSON.stringify({ text: 'still there?', origin: 'plugin', asUser: true })])
 })
 
 test('after a failed submit, a call that ends without the call tool stops the polling', async ($, on) => {
-  const { clock, files, submitted, probe } = callEngine(on, { '1000-a.json': 'use the other branch' }, () => ({ drop: 'a turn is running' }))
+  const { clock, files, submitted, probe } = callEngine(on, () => ({ drop: 'a turn is running' }))
   await $.tool.call({ tool: CALL, action: 'start' } as never)
+  files[GRANT] = grant(1, 'use the other branch')
   await clock.advance(200)
   expect(submitted.length).toBe(1)
   delete files[`${DIR}/call.json`] // hung up from the call bubble

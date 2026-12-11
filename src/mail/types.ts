@@ -45,5 +45,5 @@ export type MailEffect =
   | { readonly type: "grant"; readonly n: number; readonly to: string }
   | { readonly type: "withdraw"; readonly n: number; readonly to: string }
   | { readonly type: "settle"; readonly n: number; readonly to: string }
-  | { readonly type: "requeue"; readonly n: number; readonly suspect: boolean }
+  | { readonly type: "requeue"; readonly n: number; readonly to: string; readonly suspect: boolean }
   | { readonly type: "announce" };

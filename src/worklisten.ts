@@ -1,11 +1,12 @@
-// Keeps the mic open while Claude works and leaves "Claude, ..." in the inbox. See docs/specs/voice-mode.md.
+// Keeps the mic open while Claude works and leaves "Claude, ..." in the listening window's mailbox. See docs/specs/voice-mode.md.
 import { findRecorder, MicBusyError, openAudio, type AudioSession } from "./audio/device.js";
 import { CONFIG, debug, envNum } from "./config.js";
 import { chime } from "./cues.js";
 import { listenForTurn, type Turn } from "./listen/utterances.js";
 import { ensureModel } from "./model.js";
 import { CancelledError, sleep } from "./proc.js";
-import { addToInbox, readListening, setOwnSession, stopRequestedSince, type InboxEntry } from "./state/voice-mode.js";
+import { post, type Entry } from "./mail/mailroom.js";
+import { readListening, setOwnSession, stopRequestedSince } from "./state/voice-mode.js";
 import { transcribeBuffer } from "./stt.js";
 import { saidByVoice } from "./texts.js";
 
@@ -20,7 +21,7 @@ export function parseInterjection(text: string): string | null {
   return t.slice(m[0].length).trim();
 }
 
-export function interjectionNote(entries: InboxEntry[]): string | null {
+export function interjectionNote(entries: Entry[]): string | null {
   if (!entries.length) return null;
   return `voice-mcp note: while you were working, the user said by voice: ${saidByVoice(entries.map((e) => e.text))}. Take it into account in this reply.`;
 }
@@ -100,7 +101,8 @@ class WorkListener {
         const said = parseInterjection(text);
         debug(`work listener heard: ${JSON.stringify(text)} → ${said === null ? "not for Claude" : JSON.stringify(said)}`);
         if (said === null || signal.aborted) continue;
-        addToInbox(said);
+        const to = readListening()?.session;
+        post(said, typeof to === "string" && to ? to : null);
         void chime("stop");
       }
     }
