@@ -55,8 +55,10 @@ except to add the may-repeat note just before it is put back.
 
 Every reader parses an entry and `call.json` with `parseEntry` and `parseCall` in `hooks/voice-shapes.mjs`
 (Node-free, so the mod uses them too): an entry is `{text, at}` with a string and a finite number, anything
-else is dropped; `call.json` gives its `session` and `startedAt`, each null when missing or of the wrong type,
-and nothing else. `test/voice-shapes.test.mjs` checks both.
+else is dropped; `call.json` gives its `pid`, `session` and `startedAt`, each null when missing or of the wrong
+type, and nothing else. The hook's own rewrite of `call.json` keeps the raw file, so it never drops a field.
+`listening.state` and `stop` go through `parseMark` (a finite `at`, and a `session` or null), `phase.json`
+through `parsePhase`. `test/voice-shapes.test.mjs` checks them all.
 
 ## Taking: a claim by rename
 

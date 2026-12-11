@@ -6,7 +6,7 @@ import net from "node:net";
 import os from "node:os";
 import path from "node:path";
 import { CONFIG, debug, IS_WIN, log } from "./config.js";
-import { CancelledError, isExecutable, run, SetupError, sleep, tail, which } from "./proc.js";
+import { CancelledError, errorMessage, isExecutable, run, SetupError, sleep, tail, which } from "./proc.js";
 import { flightEvent } from "./flight.js";
 import { locateVadModel } from "./model.js";
 import { cleanTranscript as cleanText } from "./speech-text.js";
@@ -134,7 +134,7 @@ class WarmWhisperServer {
       },
       (e: unknown) => {
         this.failures++;
-        debug("whisper-server failed to start:", e instanceof Error ? e.message : e);
+        debug("whisper-server failed to start:", errorMessage(e));
         if (this.ready === ready) this.stop();
       },
     );
@@ -305,7 +305,7 @@ async function transcribeNow(input: WavInput, model: string, signal?: AbortSigna
       return text;
     } catch (e) {
       if (signal?.aborted || e instanceof CancelledError) throw new CancelledError();
-      log("whisper-server unavailable, using whisper-cli:", e instanceof Error ? e.message : e);
+      log("whisper-server unavailable, using whisper-cli:", errorMessage(e));
       warmServer.stop();
     }
   }

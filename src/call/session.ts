@@ -11,9 +11,10 @@ import { prewarmKokoro } from "../kokoro.js";
 import { listenContinuously } from "../listen/utterances.js";
 import { LiveTranscript } from "../live-transcript.js";
 import { ensureModel } from "../model.js";
-import { CancelledError, sleep } from "../proc.js";
+import { CancelledError, errorMessage, sleep, toError } from "../proc.js";
 import { speak, type Reply } from "../speech/replies.js";
 import { CallMail, take, type Entry } from "../mail/mailroom.js";
+import { parseCall } from "../../hooks/voice-shapes.mjs";
 import { callFile, levelsFile, muteFile, permissionFile, readJson, setOwnSession, showPhase, voiceModeDir } from "../state/voice-mode.js";
 import { partialsAvailable, prewarm, transcribeBuffer, transcribePartial } from "../stt.js";
 import { PERMISSION_NOTICE } from "../texts.js";
@@ -37,12 +38,13 @@ const CHECK_START_MS = 300;
 // setTimeout fires at once past this.
 const MAX_TIMEOUT_MS = 2 ** 31 - 1;
 
-type Happened = Event extends infer E ? (E extends unknown ? Omit<E, "at"> : never) : never;
+type WithoutAt<E> = E extends E ? Omit<E, "at"> : never;
+type Happened = WithoutAt<Event>;
 
 interface Say {
   text: string;
   reply: Reply | null;
-  failure: unknown;
+  failure: Error | null;
   returned: boolean;
   settle: () => void;
 }
@@ -68,7 +70,7 @@ export class Call {
   private finals = 0;
   private live: LiveTranscript | null = null;
   // A dropped say settles at once while the one before it may still play (a goodbye), so chain them all.
-  private spoken: Promise<unknown> = Promise.resolve();
+  private spoken: Promise<void> = Promise.resolve();
   private laterNotes: string[] = [];
   private sttError = "";
   private wakers = new Set<() => void>();
@@ -100,7 +102,7 @@ export class Call {
     startBubble();
     this.loop = this.run(session, ctl.signal).catch((e: unknown) => {
       if (this.ctl !== ctl || e instanceof CancelledError) return;
-      this.finish("mic-lost", `voice-mcp lost the microphone: ${e instanceof Error ? e.message : String(e)}`);
+      this.finish("mic-lost", `voice-mcp lost the microphone: ${errorMessage(e)}`);
     });
     return "started";
   }
@@ -118,7 +120,7 @@ export class Call {
     const done = new Promise<void>((resolve) => (settle = resolve));
     const say: Say = { text, reply: null, failure: null, returned: false, settle };
     this.says.set(id, say);
-    this.spoken = Promise.all([this.spoken, done]);
+    this.spoken = Promise.all([this.spoken, done]).then(() => {});
     trackSpeaking(this.spoken);
     this.dispatch({ type: "say.requested", say: id });
     await Promise.race([done, sleep(EARLY_FAILURE_MS)]);
@@ -220,8 +222,8 @@ export class Call {
         await reply.done;
       } catch (err) {
         if (!(err instanceof CancelledError)) {
-          if (!say.returned) say.failure = err;
-          else this.laterNotes.push(`voice-mcp note: what you last said wasn't heard: ${err instanceof Error ? err.message : String(err)}`);
+          if (!say.returned) say.failure = toError(err);
+          else this.laterNotes.push(`voice-mcp note: what you last said wasn't heard: ${errorMessage(err)}`);
         }
       } finally {
         this.says.delete(id);
@@ -292,7 +294,7 @@ export class Call {
           this.transcribing = this.transcribing
             .then(() => this.transcribe(utterance, heard.wav, model, signal))
             .finally(() => this.finals--)
-            .catch((e: unknown) => log(`call: transcription chain failed: ${e instanceof Error ? e.message : String(e)}`)); // one failure mustn't stop the rest of the call being heard
+            .catch((e: unknown) => log(`call: transcription chain failed: ${errorMessage(e)}`)); // one failure mustn't stop the rest of the call being heard
         },
         // Every other 30 ms frame is plenty for the bubble's glow, which smooths it anyway.
         onLevel: (db, thresholdDb) => {
@@ -316,14 +318,13 @@ export class Call {
       this.transcripts.set(utterance, transcript);
       this.dispatch({ type: "transcribed", utterance, heard: classify(transcript) });
     } catch (err) {
-      if (!signal.aborted && !(err instanceof CancelledError)) this.notHeard(utterance, err, model);
+      if (!signal.aborted && !(err instanceof CancelledError)) this.notHeard(utterance, errorMessage(err), model);
     } finally {
       this.transcripts.delete(utterance);
     }
   }
 
-  private notHeard(utterance: UtteranceId, err: unknown, model: string): void {
-    const error = err instanceof Error ? err.message : String(err);
+  private notHeard(utterance: UtteranceId, error: string, model: string): void {
     log(`call: speech to text failed: ${error}`);
     this.sttError = error;
     this.dispatch({ type: "transcribe.failed", utterance });
@@ -334,20 +335,20 @@ export class Call {
         JSON.stringify({ at: new Date().toISOString(), error, failures, model, version: PKG.version, platform: `${process.platform} ${os.release()}` }, null, 2),
       );
     } catch (e) {
-      log(`call: couldn't record the failure: ${e instanceof Error ? e.message : String(e)}`);
+      log(`call: couldn't record the failure: ${errorMessage(e)}`);
     }
   }
 
   private poll(): void {
     if (this.engine.phase !== "on") return;
-    const mark = readJson(callFile()) as { pid?: unknown; session?: unknown } | null;
+    const mark = parseCall(readJson(callFile()));
     if (mark?.pid !== process.pid) return this.finish("session-ended", "the session ended");
     setOwnSession(mark.session); // the hook added it: this window's session, so another window's typing can't stop us
     if (existsSync(permissionFile())) {
       rmSync(permissionFile(), { force: true });
       this.notice(PERMISSION_NOTICE);
     }
-    this.mail?.poll(typeof mark.session === "string" && mark.session ? mark.session : null);
+    this.mail?.poll(mark.session);
     if (!this.mail?.waiting) {
       if (this.engine.undelivered) this.dispatch({ type: "inbox.drained" });
     } else for (const wake of this.wakers) wake();
@@ -357,7 +358,7 @@ export class Call {
   private notice(text: string): void {
     void this.say(text).then(
       (notes) => this.laterNotes.unshift(...notes),
-      (e: unknown) => log(`call: couldn't say a notice: ${e instanceof Error ? e.message : String(e)}`),
+      (e: unknown) => log(`call: couldn't say a notice: ${errorMessage(e)}`),
     );
   }
 }

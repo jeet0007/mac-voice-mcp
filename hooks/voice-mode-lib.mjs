@@ -26,6 +26,7 @@
 import { mkdirSync, renameSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { cacheRoot, callFile, isAlive, listeningFile, mailbox, permissionFile, readJson, sessionName, takeMailbox, voiceModeDir } from "./voice-files.mjs";
+import { parseMark } from "./voice-shapes.mjs";
 import { interjectionReason, STOP_REASON } from "./voice-texts.mjs";
 
 export { interjectionReason, STOP_REASON };
@@ -86,7 +87,7 @@ const isCallTool = (name) => /voice-mcp__call$/.test(name ?? "");
 
 // --- Talking while Claude works (shared with src/worklisten.ts) ---------------------------------
 
-const readListening = (dir) => readJson(listeningFile(dir));
+const readListening = (dir) => parseMark(readJson(listeningFile(dir)));
 
 function clearListening(dir, session) {
   if (readListening(dir)?.session === session) rmSync(listeningFile(dir), { force: true });

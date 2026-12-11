@@ -7,7 +7,7 @@ import path from "node:path";
 import { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import { CONFIG, debug, IS_MAC, log } from "./config.js";
-import { run, SetupError } from "./proc.js";
+import { errorMessage, run, SetupError } from "./proc.js";
 
 export const MODEL_SIZES_MB: Record<string, number> = {
   "tiny.en": 75, tiny: 75, "base.en": 142, base: 142, "small.en": 466, small: 466,
@@ -80,7 +80,7 @@ async function linkIntoCache(target: string, linkPath: string): Promise<string> 
     await symlink(target, linkPath);
     return linkPath;
   } catch (e) {
-    debug("symlink failed, using the file in place:", e);
+    debug("symlink failed, using the file in place:", errorMessage(e));
     return target;
   }
 }

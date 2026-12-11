@@ -4,7 +4,7 @@ import { CONFIG, IS_MAC } from "../config.js";
 import { Endpointer, FRAME_MS, wavHeader, type EndReason, type EndpointerDiagnostics } from "../endpointer.js";
 import { flightAudio, flightEvent } from "../flight.js";
 import { utteranceFrames, type LiveTranscript } from "../live-transcript.js";
-import { CancelledError } from "../proc.js";
+import { CancelledError, toError } from "../proc.js";
 
 export const BARGE_IN_MS = 250;
 export const MIC_WARMUP_MS = 250;
@@ -102,7 +102,7 @@ export interface TurnOptions {
   /** Aborting makes the turn throw CancelledError. */
   signal?: AbortSignal;
   /** Plays the "mic open" chime; the mic is ignored while its promise is pending. */
-  onListening?: () => Promise<unknown> | void;
+  onListening?: () => Promise<void> | void;
 }
 
 export async function listenForTurn(session: AudioSession, maxSeconds: number, opts: TurnOptions = {}): Promise<Turn> {
@@ -139,7 +139,7 @@ export async function listenForTurn(session: AudioSession, maxSeconds: number, o
     flightEvent("listen.end", { reason: why, totalMs: Date.now() - listenedAt, speechMs: Math.round(cut.endpointer.speechSeconds * 1000), ...cut.endpointer.diagnostics() });
 
   let reason: Ending | null = null;
-  let failure: unknown = null;
+  let failure: Error | null = null;
   try {
     for await (const frame of frames) {
       reason = cut.push(frame);
@@ -147,7 +147,7 @@ export async function listenForTurn(session: AudioSession, maxSeconds: number, o
       if (reason) break;
     }
   } catch (err) {
-    failure = err; // the recorder stopped on its own: what it heard so far is the turn
+    failure = toError(err); // the recorder stopped on its own: what it heard so far is the turn
   } finally {
     clearTimeout(safety);
     opts.signal?.removeEventListener("abort", stop);

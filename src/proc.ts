@@ -4,9 +4,13 @@ import { accessSync, constants as fsConstants, statSync } from "node:fs";
 import path from "node:path";
 import { debug, IS_WIN } from "./config.js";
 
+export { errorMessage, toError } from "../hooks/voice-shapes.mjs";
+
 /** Something the user has to install or configure; the message says how. */
 export class SetupError extends Error {
   override name = "SetupError";
+  /** Said out loud already: the model explains it on screen instead of retrying by voice. */
+  voiceNote?: string;
 }
 
 export class CancelledError extends Error {

@@ -8,7 +8,7 @@ import { take } from "./mail/mailroom.js";
 import { interjectionNote, workListener } from "./worklisten.js";
 import { type CallToolResult, StdioMcpServer } from "./mcp.js";
 import { locateModel } from "./model.js";
-import { CancelledError, SetupError, terminateChildren } from "./proc.js";
+import { CancelledError, errorMessage, SetupError, terminateChildren } from "./proc.js";
 import { runSetupFlow } from "./setup.js";
 import { prepareSpeech } from "./speech-text.js";
 import { stopWhisperServer } from "./stt.js";
@@ -39,11 +39,11 @@ import { finishSpeaking, preflight, speakAndListen, trackSpeaking } from "./voic
 const MAX_LISTEN_WAIT_SECONDS = 40;
 
 const failed = (what: string, err: unknown): CallToolResult => {
-  const message = err instanceof Error ? err.message : String(err);
+  const message = errorMessage(err);
   log(`${what} failed:`, message);
   const prefix = err instanceof SetupError ? "voice-mcp is not set up yet: " : "voice-mcp error: ";
-  const note = (err as { voiceNote?: unknown } | null)?.voiceNote;
-  const notes = typeof note === "string" ? [{ type: "text" as const, text: `\n\n${note}` }] : [];
+  const note = err instanceof SetupError ? err.voiceNote : undefined;
+  const notes = note !== undefined ? [{ type: "text" as const, text: `\n\n${note}` }] : [];
   return { content: [{ type: "text", text: prefix + message }, ...notes], isError: true };
 };
 const reply = (text: string, notes: string[] = [], isError = false): CallToolResult => ({
@@ -234,12 +234,12 @@ export function createServer(): StdioMcpServer {
         const outcome = await exclusive(async () => {
           await finishSpeaking(); // its checks use the speaker too
           const done = await runSetupFlow({ install: install === true, kokoro: kokoro === true, bubble: bubble === true, onProgress: progress });
-          if (done.announceReady) trackSpeaking(sayLineIfMicFree(READY_LINE));
+          if (done.announceReady) trackSpeaking(sayLineIfMicFree(READY_LINE).then(() => {}));
           return done;
         });
         return { content: [{ type: "text", text: outcome.report }] };
       } catch (err) {
-        const message = err instanceof Error ? err.message : String(err);
+        const message = errorMessage(err);
         log("voice_setup failed:", message);
         return { content: [{ type: "text", text: `voice_setup error: ${message}` }], isError: true };
       }

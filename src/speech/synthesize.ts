@@ -8,7 +8,7 @@ import { flightEvent } from "../flight.js";
 import { prepareForKokoro } from "../kokoro-text.js";
 import { isKokoroInstalled, KOKORO_RATE, kokoroEnabled, kokoroWorker } from "../kokoro.js";
 import { resamplePcm16, wavSeconds } from "../pcm.js";
-import { CancelledError, run, SetupError, tail, which, type RunResult } from "../proc.js";
+import { CancelledError, run, SetupError, tail, toError, which, type RunResult } from "../proc.js";
 
 export interface Spoken {
   engine: "kokoro" | "built-in";
@@ -148,7 +148,7 @@ export function kokoroSpeech(text: string, signal: AbortSignal): KokoroSpeech {
 
   async function* pcm(): AsyncGenerator<Buffer> {
     const ready: Buffer[] = [];
-    const s: { end?: { error?: unknown }; wake?: () => void } = {};
+    const s: { end?: { error?: Error }; wake?: () => void } = {};
     const cancel = new AbortController();
     const onAbort = () => cancel.abort();
     signal.addEventListener("abort", onAbort, { once: true });
@@ -168,7 +168,7 @@ export function kokoroSpeech(text: string, signal: AbortSignal): KokoroSpeech {
       )
       .then(
         (r) => (s.end = r.cancelled ? { error: new CancelledError() } : {}),
-        (error: unknown) => (s.end = { error }),
+        (e: unknown) => (s.end = { error: toError(e) }),
       )
       .finally(() => s.wake?.());
     try {

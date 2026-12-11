@@ -3,7 +3,7 @@ import { play, type Playback, type Sound } from "../audio/device.js";
 import { log } from "../config.js";
 import { flightEvent } from "../flight.js";
 import { kokoroEnabled } from "../kokoro.js";
-import { CancelledError } from "../proc.js";
+import { CancelledError, errorMessage } from "../proc.js";
 import { kokoroSpeech, type Spoken } from "./synthesize.js";
 
 export interface Reply {
@@ -82,7 +82,7 @@ async function say(text: string, signal: AbortSignal, playToEnd: (sound: Sound) 
     return { engine: "kokoro", ...kokoro.stats };
   } catch (err) {
     if (err instanceof CancelledError || signal.aborted) throw new CancelledError();
-    const reason = err instanceof Error ? err.message : String(err);
+    const reason = errorMessage(err);
     log(`The Kokoro voice failed, so the built-in voice is speaking instead: ${reason}`);
     const rest = kokoro.unspoken();
     if (rest) await playToEnd({ kind: "voice", text: rest });

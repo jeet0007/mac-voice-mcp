@@ -1,11 +1,11 @@
 // Pure text preparation for the Kokoro voice: pronunciation fixes and chunking. See docs/specs/speech-output.md.
 
-export const PRONUNCIATIONS: Array<[RegExp, string]> = [
+export const PRONUNCIATIONS: Array<[RegExp, string | ((match: string) => string)]> = [
   [/\bJSON\b/g, "jay-son"],
   [/\bYAML\b/g, "yammel"],
   [/\bSQLite\b/gi, "S Q lite"],
   [/\bRAM\b/g, "ram"],
-  [/\bGIFs?\b/g, (m: string) => (m.endsWith("s") ? "gifs" : "gif")] as unknown as [RegExp, string],
+  [/\bGIFs?\b/g, (m) => (m.endsWith("s") ? "gifs" : "gif")],
   [/\b([A-Za-z][\w-]*)\.(ts|js|tsx|jsx|py|rb|go|rs|md|sh|css|html|json|yml|yaml|toml)\b/g, "$1 dot $2"],
   [/\bv?(\d+)\.(\d+)\.(\d+)\b/g, "$1 point $2 point $3"],
 ];
@@ -15,7 +15,7 @@ const SAY_AS: Record<string, string> = { json: "jay-son", yaml: "yammel" };
 
 export function fixPronunciation(text: string): string {
   let out = text;
-  for (const [pattern, replacement] of PRONUNCIATIONS) out = out.replace(pattern, replacement as string);
+  for (const [pattern, replacement] of PRONUNCIATIONS) out = typeof replacement === "string" ? out.replace(pattern, replacement) : out.replace(pattern, replacement);
   return out.replace(/\bdot (\w+)\b/g, (m, ext: string) => {
     const lower = ext.toLowerCase();
     if (SAY_AS[lower]) return `dot ${SAY_AS[lower]}`;

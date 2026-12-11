@@ -4,7 +4,7 @@ import { CONFIG, debug, envNum } from "./config.js";
 import { chime } from "./cues.js";
 import { listenForTurn, type Turn } from "./listen/utterances.js";
 import { ensureModel } from "./model.js";
-import { CancelledError, sleep } from "./proc.js";
+import { CancelledError, errorMessage, sleep } from "./proc.js";
 import { post, type Entry } from "./mail/mailroom.js";
 import { readListening, setOwnSession, stopRequestedSince } from "./state/voice-mode.js";
 import { transcribeBuffer } from "./stt.js";
@@ -41,7 +41,7 @@ class WorkListener {
     debug("work listener: starting");
     this.loop = this.run(turnEnd, ctl.signal)
       .catch((e: unknown) => {
-        if (!(e instanceof CancelledError)) debug("work listener stopped:", e instanceof Error ? e.message : e);
+        if (!(e instanceof CancelledError)) debug("work listener stopped:", errorMessage(e));
       })
       .finally(() => {
         if (this.ctl === ctl) this.ctl = null;
@@ -67,7 +67,7 @@ class WorkListener {
       if (signal.aborted) return;
     }
 
-    setOwnSession(readListening()?.session);
+    setOwnSession(readListening()?.session ?? null);
     const model = await ensureModel({ download: false });
     {
       while (!signal.aborted) {
@@ -101,8 +101,7 @@ class WorkListener {
         const said = parseInterjection(text);
         debug(`work listener heard: ${JSON.stringify(text)} → ${said === null ? "not for Claude" : JSON.stringify(said)}`);
         if (said === null || signal.aborted) continue;
-        const to = readListening()?.session;
-        post(said, typeof to === "string" && to ? to : null);
+        post(said, readListening()?.session ?? null);
         void chime("stop");
       }
     }

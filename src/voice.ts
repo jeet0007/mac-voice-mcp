@@ -6,7 +6,7 @@ import { flightStopSeen, flightTurn } from "./flight.js";
 import { prewarmKokoro } from "./kokoro.js";
 import { listenForTurn } from "./listen/utterances.js";
 import { ensureModel, isModelDownloading } from "./model.js";
-import { CancelledError, resetWhichCache, SetupError, sleep } from "./proc.js";
+import { CancelledError, errorMessage, resetWhichCache, SetupError, sleep, toError } from "./proc.js";
 import { prepareSpeech } from "./speech-text.js";
 import { speak } from "./speech/replies.js";
 import type { Spoken } from "./speech/synthesize.js";
@@ -42,7 +42,7 @@ export async function preflight(): Promise<{ model: string }> {
   } catch (err) {
     if (kind && err instanceof SetupError) {
       const note = errorNote(await announceErrorIfMicFree(kind));
-      if (note) Object.assign(err, { voiceNote: note });
+      if (note) err.voiceNote = note;
     }
     throw err;
   }
@@ -99,7 +99,7 @@ export async function finishSpeaking(): Promise<void> {
   await speaking;
 }
 
-export function trackSpeaking(done: Promise<unknown>): void {
+export function trackSpeaking(done: Promise<void>): void {
   const tracked: Promise<void> = done.then(
     () => {},
     () => {},
@@ -166,7 +166,7 @@ async function speakInBackground(
   const speech = prepareSpeech(textToSpeak, { maxWords: CONFIG.maxSpeakWords, maxChars: MAX_SPEAK_CHARS });
   const t0 = Date.now();
   let returned = false;
-  let failure: unknown = null;
+  let failure: Error | null = null;
   o.onPhase("speaking");
   // not the request's signal: the request ends long before the sentence does
   const typing = watchForTyping(o.startedAt);
@@ -180,10 +180,10 @@ async function speakInBackground(
       (err: unknown) => {
         if (err instanceof CancelledError) return;
         if (!returned) {
-          failure = err;
+          failure = toError(err);
           return;
         }
-        const message = err instanceof Error ? err.message : String(err);
+        const message = errorMessage(err);
         log("spoken update failed:", message);
         laterNotes.push(`voice-mcp note: your last spoken update wasn't heard: ${message}`);
       },

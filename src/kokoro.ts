@@ -6,7 +6,8 @@ import path from "node:path";
 import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
 import { CONFIG, debug, envNum, log } from "./config.js";
-import { isExecutable, run, SetupError, tail, which } from "./proc.js";
+import { errorMessage, isExecutable, run, SetupError, tail, which } from "./proc.js";
+import { parseReply, serialize } from "./kokoro-protocol.js";
 
 export const KOKORO_JS_VERSION = "1.2.1";
 export const KOKORO_RATE = 24_000;
@@ -118,39 +119,35 @@ class KokoroWorker {
       );
       timer.unref();
       createInterface({ input: child.stdio[3] as NodeJS.ReadableStream }).on("line", (line) => {
-        let msg: Record<string, unknown>;
-        try {
-          msg = JSON.parse(line);
-        } catch {
-          return;
-        }
-        const req = typeof msg.id === "string" ? this.requests.get(msg.id) : undefined;
+        const msg = parseReply(line);
+        if (!msg) return;
+        const req = "id" in msg && msg.id !== undefined ? this.requests.get(msg.id) : undefined;
         switch (msg.type) {
           case "ready":
             clearTimeout(timer);
-            this.info = { voice: String(msg.voice), voices: (msg.voices as string[]) ?? [], loadMs: Number(msg.loadMs) };
+            this.info = { voice: msg.voice, voices: msg.voices, loadMs: msg.loadMs };
             debug(`kokoro: ready in ${this.info.loadMs} ms (voice ${this.info.voice})`);
             resolve(this.info);
             break;
           case "progress":
-            this.onProgress?.(String(msg.message));
+            this.onProgress?.(msg.message);
             break;
           case "audio":
-            req?.onAudio(Number(msg.seq), Buffer.from(String(msg.pcm), "base64"));
+            req?.onAudio(msg.seq, Buffer.from(msg.pcm, "base64"));
             break;
           case "done":
-            if (req && typeof msg.id === "string") {
+            if (req) {
               this.requests.delete(msg.id);
-              req.resolve({ rssMb: Number(msg.rssMb), cancelled: msg.cancelled === true });
+              req.resolve({ rssMb: msg.rssMb, cancelled: msg.cancelled });
             }
             break;
           case "error":
             if (msg.fatal) {
               clearTimeout(timer);
-              reject(new Error(String(msg.message)));
-            } else if (req && typeof msg.id === "string") {
+              reject(new Error(msg.message));
+            } else if (req && msg.id !== undefined) {
               this.requests.delete(msg.id);
-              req.reject(new Error(String(msg.message)));
+              req.reject(new Error(msg.message));
             }
             break;
         }
@@ -183,7 +180,7 @@ class KokoroWorker {
     this.touch();
     return new Promise((resolve, reject) => {
       const onAbort = () => {
-        child.stdin!.write(JSON.stringify({ type: "cancel", id }) + "\n");
+        child.stdin!.write(serialize({ type: "cancel", id }));
         const req = this.requests.get(id);
         this.requests.delete(id);
         req?.resolve({ rssMb: 0, cancelled: true });
@@ -227,7 +224,7 @@ class KokoroWorker {
           reject(e);
         },
       });
-      child.stdin!.write(JSON.stringify({ type: "speak", id, chunks }) + "\n");
+      child.stdin!.write(serialize({ type: "speak", id, chunks }));
     });
   }
 
@@ -261,7 +258,7 @@ export function stopKokoro(): void {
 
 export function prewarmKokoro(): void {
   if (!kokoroEnabled() || !isKokoroInstalled() || !isKokoroModelPresent() || kokoroWorker.running) return;
-  kokoroWorker.start().catch((e: unknown) => debug("kokoro: warm-up failed:", e instanceof Error ? e.message : e));
+  kokoroWorker.start().catch((e: unknown) => debug("kokoro: warm-up failed:", errorMessage(e)));
 }
 
 export function kokoroVoiceLabel(): string {

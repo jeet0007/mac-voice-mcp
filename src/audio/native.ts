@@ -10,7 +10,7 @@ import { debug } from "../config.js";
 import { chunkForSpeech } from "../kokoro-text.js";
 import { nativeBin } from "../native-build.js";
 import { resamplePcm16, wavData } from "../pcm.js";
-import { activeChildren, startWaiting, tail, type Waiting } from "../proc.js";
+import { activeChildren, startWaiting, tail, toError, type Waiting } from "../proc.js";
 import { builtInCommand } from "../speech/synthesize.js";
 import { SPEECH_RATE, type Playback, type PlayEnd, type Sound } from "./device.js";
 import { FRAME_BYTES, parseEvent, serializeCommand, type Command, type WorkerEvent } from "./protocol.js";
@@ -46,7 +46,7 @@ export interface Worker {
 interface Playing {
   at(playedMs: number): void;
   done(reason: PlayEnd, playedMs: number): void;
-  fail(err: unknown): void;
+  fail(err: Error): void;
 }
 
 // Rejects only after the worker has exited, so nothing else opens the mic while it lives.
@@ -63,7 +63,7 @@ export function start(): Promise<Worker> {
   let closing: Promise<void> | null = null;
   let gone = false;
   let failure: WorkerLost | null = null;
-  let started!: { resolve: (w: Worker) => void; reject: (e: unknown) => void };
+  let started!: { resolve: (w: Worker) => void; reject: (e: Error) => void };
   const starting = new Promise<Worker>((resolve, reject) => (started = { resolve, reject }));
   const startTimer = setTimeout(() => {
     failure ??= new WorkerLost(`The audio worker didn't start within ${START_TIMEOUT_MS / 1000} s.`, false);
@@ -144,7 +144,7 @@ export function start(): Promise<Worker> {
       settle = { at: (ms) => (played = ms), done: (reason, ms) => ((played = ms), resolve(reason)), fail: reject };
     });
     done.catch(() => {}); // the caller handles it; don't crash on an unobserved rejection
-    const fail = (err: unknown) => {
+    const fail = (err: Error) => {
       sounds.delete(id);
       settle.fail(err);
     };
@@ -183,7 +183,7 @@ export function start(): Promise<Worker> {
       })().catch((err: unknown) => {
         if (ctl.signal.aborted) return;
         stop();
-        fail(err);
+        fail(toError(err));
       });
     }
     return {

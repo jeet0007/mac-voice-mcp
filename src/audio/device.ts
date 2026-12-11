@@ -3,7 +3,7 @@ import { existsSync } from "node:fs";
 import { CONFIG, IS_MACOS_15, log } from "../config.js";
 import { flightEvent } from "../flight.js";
 import { nativeState } from "../native-build.js";
-import { SetupError } from "../proc.js";
+import { errorMessage, SetupError } from "../proc.js";
 import { muteFile } from "../state/voice-mode.js";
 import { claim, MicBusyError } from "./mic.js";
 import * as native from "./native.js";
@@ -68,7 +68,7 @@ async function startWorker(): Promise<native.Worker | null> {
   } catch (e) {
     nativeBroken = true; // a mic prompt left unanswered would otherwise stall every call by the start timeout
     flightEvent("audio.fallback", { ms: Date.now() - t }, null);
-    log(`The audio worker couldn't start, so the call uses the recorder: ${e instanceof Error ? e.message : String(e)}`);
+    log(`The audio worker couldn't start, so the call uses the recorder: ${errorMessage(e)}`);
     return null;
   } finally {
     workerStarting = false;

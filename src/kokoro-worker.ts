@@ -3,6 +3,8 @@ import { createWriteStream } from "node:fs";
 import path from "node:path";
 import { createInterface } from "node:readline";
 import { pathToFileURL } from "node:url";
+import { errorMessage } from "../hooks/voice-shapes.mjs";
+import { parseRequest, serialize, type Reply } from "./kokoro-protocol.js";
 import { floatToPcm16 } from "./pcm.js";
 
 const KOKORO_MODEL_ID = "onnx-community/Kokoro-82M-v1.0-ONNX";
@@ -12,19 +14,24 @@ interface RawAudio {
   sampling_rate: number;
 }
 interface KokoroTTSInstance {
-  voices: Record<string, unknown>;
+  voices: Readonly<Record<string, object>>;
   generate(text: string, opts: { voice: string; speed?: number }): Promise<RawAudio>;
+}
+interface PretrainedOptions {
+  dtype: "q8" | "fp32";
+  device: "cpu";
+  progress_callback: (p: { status?: string; file?: string; progress?: number }) => void;
 }
 interface KokoroModule {
   KokoroTTS: {
-    from_pretrained(id: string, opts: Record<string, unknown>): Promise<KokoroTTSInstance>;
+    from_pretrained(id: string, opts: PretrainedOptions): Promise<KokoroTTSInstance>;
   };
   env: { cacheDir: string; allowRemoteModels: boolean; allowLocalModels?: boolean };
 }
 
 const out = createWriteStream("", { fd: 3 });
 out.on("error", () => process.exit(0)); // the server went away
-const send = (msg: Record<string, unknown>) => out.write(JSON.stringify(msg) + "\n");
+const send = (msg: Reply) => out.write(serialize(msg));
 
 async function main(): Promise<void> {
   const dir = process.env.KOKORO_DIR;
@@ -72,21 +79,17 @@ async function main(): Promise<void> {
 
   const lines = createInterface({ input: process.stdin });
   lines.on("line", (line) => {
-    let msg: { type?: string; id?: string; chunks?: unknown };
-    try {
-      msg = JSON.parse(line);
-    } catch {
-      return;
-    }
-    const id = String(msg.id ?? "");
+    const msg = parseRequest(line);
+    if (!msg) return;
+    const { id } = msg;
     if (msg.type === "cancel") cancelled.add(id);
-    else if (msg.type === "speak" && Array.isArray(msg.chunks)) {
-      const chunks = msg.chunks.map(String);
+    else {
+      const { chunks } = msg;
       queue = queue
         .then(() => speakRequest(id, chunks))
         .catch((e: unknown) => {
           cancelled.delete(id);
-          send({ type: "error", id, message: e instanceof Error ? e.message : String(e) });
+          send({ type: "error", id, message: errorMessage(e) });
         });
     }
   });
@@ -94,6 +97,6 @@ async function main(): Promise<void> {
 }
 
 main().catch((e: unknown) => {
-  send({ type: "error", message: e instanceof Error ? e.message : String(e), fatal: true });
+  send({ type: "error", message: errorMessage(e), fatal: true });
   out.end(() => process.exit(1));
 });

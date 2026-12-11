@@ -27,8 +27,11 @@ export const ON_A_CALL_ELSEWHERE =
   "microphone for it). Tell the user on screen; voice here works again once that call ends.";
 
 function readOwner(file: string): Owner | null {
-  const o = readJson(file) as Owner | null;
-  return o && Number.isInteger(o.pid) && Number.isFinite(o.since) ? o : null;
+  const o = readJson(file);
+  if (typeof o !== "object" || o === null || !("pid" in o) || !("since" in o)) return null;
+  const { pid, since } = o;
+  if (typeof pid !== "number" || !Number.isInteger(pid) || typeof since !== "number" || !Number.isFinite(since)) return null;
+  return { pid, since, ...("call" in o && o.call === true && { call: true as const }) };
 }
 
 function staleIdentity(file: string, now: number): number | null {
@@ -207,9 +210,12 @@ export async function claim(purpose: Purpose, opts: ClaimOptions = {}): Promise<
   return { preempted: never, release };
 }
 
-let queue: Promise<unknown> = Promise.resolve();
+let queue: Promise<void> = Promise.resolve();
 export function exclusive<T>(fn: () => Promise<T>): Promise<T> {
   const next = queue.then(fn, fn);
-  queue = next.catch(() => {});
+  queue = next.then(
+    () => {},
+    () => {},
+  );
   return next;
 }
