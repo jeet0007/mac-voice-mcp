@@ -1113,7 +1113,7 @@ test("a call: one recorder throughout, listen hears the user, say returns at onc
     const started = await client.callTool({ name: "call", arguments: { action: "start" } });
     assert.equal(started.isError, false);
     assert.match(text(started), /^The call is on: the microphone stays open until the user hangs up\./);
-    assert.equal(JSON.parse(readFileSync(callFile(sb), "utf8")).duplex, "half");
+    assert.deepEqual(Object.keys(JSON.parse(readFileSync(callFile(sb), "utf8"))).sort(), ["duplex", "pid", "startedAt"], "recorder off: no switch for Voice Buddy");
     bindCall(sb);
     await new Promise((r) => setTimeout(r, 500));
     assert.doesNotMatch(sb.readLog(), /^speak /m, "call start speaks nothing: Claude greets, once, with say");
@@ -1210,6 +1210,28 @@ test("on headphones a call keeps the mic open while Claude speaks (full duplex);
       await client.close();
     }
   }
+});
+
+test("a call with the flight recorder on: call.json tells Voice Buddy, and the log says who took the words, never what they were", async () => {
+  const sb = sandbox();
+  fakeModel(path.join(sb.home, ".cache", "mac-voice-mcp", "models"));
+  const { client } = await connect(sb.env({ STUB_SCENARIO: "call", VOICE_MCP_FLIGHT_RECORDER: "on" }));
+  try {
+    await client.callTool({ name: "call", arguments: { action: "start" } });
+    assert.equal(JSON.parse(readFileSync(callFile(sb), "utf8")).flight, true);
+    bindCall(sb);
+    assert.equal((await client.callTool({ name: "listen", arguments: {} })).content[0].text, "Stub transcript from the server.");
+    await client.callTool({ name: "call", arguments: { action: "end" } });
+  } finally {
+    await client.close();
+  }
+  const flight = path.join(sb.home, ".cache", "mac-voice-mcp", "flight");
+  const log = readdirSync(flight)
+    .filter((n) => n.endsWith(".jsonl"))
+    .map((n) => readFileSync(path.join(flight, n), "utf8"))
+    .join("");
+  assert.match(log, /"ev":"mail.take","pid":\d+,"by":"listen","count":1,/);
+  assert.doesNotMatch(log, /Stub transcript/);
 });
 
 test("call end while the start still waits for the mic: the call never starts", async () => {

@@ -6,7 +6,7 @@ import { openAudio, type AudioSession } from "../audio/device.js";
 import { bubbleTakesText, bubbleWanted, sendToBubble, startBubble, stopBubble } from "../bubble.js";
 import { CONFIG, debug, envNum, log, PKG } from "../config.js";
 import { thinkingTick } from "../cues.js";
-import { recordStep } from "../flight.js";
+import { flightEnabled, recordStep } from "../flight.js";
 import { prewarmKokoro } from "../kokoro.js";
 import { listenContinuously } from "../listen/utterances.js";
 import { LiveTranscript } from "../live-transcript.js";
@@ -93,7 +93,7 @@ export class Call {
     const duplex = session.interrupt === "none" ? "half" : "full";
     this.engine = initial({ interrupt: session.interrupt, thinkingTick: CONFIG.callThinkingSound, idleMs: IDLE_MS }, startedAt);
     mkdirSync(voiceModeDir(), { recursive: true });
-    writeFileSync(callFile(), JSON.stringify({ pid: process.pid, startedAt, duplex }));
+    writeFileSync(callFile(), JSON.stringify({ pid: process.pid, startedAt, duplex, ...(flightEnabled() && { flight: true }) }));
     this.mail = new CallMail(startedAt, () => this.notice(DELIVERY_FAILED_NOTICE));
     this.watch = setInterval(() => this.poll(), WATCH_MS);
     this.arm();
@@ -130,7 +130,7 @@ export class Call {
   async listen(ms: number, signal?: AbortSignal): Promise<Entry[]> {
     const deadline = Date.now() + ms;
     for (;;) {
-      const said = take();
+      const said = take("listen");
       if (said.length || !this.on) return said;
       const left = deadline - Date.now();
       if (left <= 0 || signal?.aborted) return [];

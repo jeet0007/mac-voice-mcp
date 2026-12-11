@@ -151,7 +151,7 @@ export function createServer(): StdioMcpServer {
       const speech = prepareSpeech(text, { maxWords: CONFIG.maxSpeakWords, maxChars: MAX_SPEAK_CHARS });
       try {
         const notes = await call.say(speech.text);
-        const said = interjectionNote(take());
+        const said = interjectionNote(take("say"));
         return reply(SAID, [...speech.notes, ...notes, ...(said ? [said] : [])]);
       } catch (err) {
         return failed("say", err);

@@ -387,7 +387,7 @@ test("the server and hooks draining a mailbox at the same time hand each thing t
   // Paths go in as arguments (process.argv[1], [2]), so the code is constant.
   const drains = [
     [`import(process.argv[1]).then((m) => process.stdout.write(JSON.stringify(m.takeInterjections(process.argv[2], "s1"))))`, lib, dir],
-    [`import(process.argv[1]).then((m) => process.stdout.write(JSON.stringify(m.take("s1").map((e) => e.text))))`, server],
+    [`import(process.argv[1]).then((m) => process.stdout.write(JSON.stringify(m.take("listen", "s1").map((e) => e.text))))`, server],
   ];
   const readers = Array.from({ length: 4 }, (_, i) => {
     const p = spawn(process.execPath, ["-e", ...drains[i % 2]], { env: { ...process.env, ...env } });

@@ -2,10 +2,11 @@
 import { chmodSync, mkdirSync, readdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import * as files from "../../hooks/voice-files.mjs";
+import { flightEvent, recordBuddy, recordMail } from "../flight.js";
 import { ownSessionId, voiceModeDir } from "../state/voice-mode.js";
 import { MAY_REPEAT_NOTE } from "../texts.js";
 import { initial, step } from "./broker.js";
-import type { MailEffect, MailEvent, MailState, Outcome, Report } from "./types.js";
+import type { MailEffect, MailEvent, MailState, Outcome, Report, Taker } from "./types.js";
 
 export type Entry = files.InboxEntry;
 
@@ -36,14 +37,18 @@ function deliver(to: string, entries: readonly Entry[]): void {
 
 /** Leave what the user said for `to`'s window, or with this server while no window is named. */
 export function post(text: string, to: string | null, at = Date.now()): void {
+  flightEvent("mail.post", { to }, null);
   if (to) deliver(to, [entry(text, at)]);
   else held.push(entry(text, at));
 }
 
 /** Everything left for this server's window, oldest first, taken once. */
-export function take(own = ownSessionId(), now = Date.now()): Entry[] {
-  const mine = held.splice(0).filter((e) => now - e.at < files.INBOX_MAX_AGE_MS);
-  return [...mine, ...(own ? files.takeMailbox(voiceModeDir(), own, now) : [])].sort((a, b) => a.at - b.at);
+export function take(by: Taker, own = ownSessionId(), now = Date.now()): Entry[] {
+  const all = held.splice(0);
+  const mine = all.filter((e) => now - e.at < files.INBOX_MAX_AGE_MS);
+  const out = [...mine, ...(own ? files.takeMailbox(voiceModeDir(), own, now) : [])].sort((a, b) => a.at - b.at);
+  if (out.length || all.length) flightEvent("mail.take", { by, count: out.length, oldestMs: out.length ? now - out[0].at : null, stale: all.length - mine.length }, null);
+  return out;
 }
 
 function hasMail(session: string): boolean {
@@ -54,8 +59,8 @@ function hasMail(session: string): boolean {
   }
 }
 
-function readReport(session: string): Report | null {
-  const r = files.readJson(files.buddyFile(voiceModeDir(), session)) as Partial<Record<keyof Report, unknown>> | null;
+function parseReport(raw: unknown): Report | null {
+  const r = raw as Partial<Record<keyof Report, unknown>> | null;
   if (typeof r?.epoch !== "number" || typeof r.seq !== "number" || typeof r.done !== "number" || (r.turn !== "idle" && r.turn !== "busy")) return null;
   const outcome = OUTCOMES.find((o) => o === r.outcome) ?? null;
   return { epoch: r.epoch, seq: r.seq, turn: r.turn, taking: typeof r.taking === "number" ? r.taking : null, done: r.done, outcome };
@@ -67,6 +72,8 @@ export class CallMail {
   private granted: Entry[] = [];
   private events: MailEvent[] = [];
   private draining = false;
+  /** The last Voice Buddy step logged, per window. */
+  private readonly traced = new Map<string, number>();
 
   constructor(
     private readonly epoch: number,
@@ -87,7 +94,9 @@ export class CallMail {
 
   /** `holder`: the session call.json names now. */
   poll(holder: string | null, at = Date.now()): void {
-    const report = holder ? readReport(holder) : null;
+    const raw = holder ? files.readJson(files.buddyFile(voiceModeDir(), holder)) : null;
+    const report = parseReport(raw);
+    if (holder && report?.epoch === this.epoch) this.traced.set(holder, recordBuddy(raw, this.traced.get(holder) ?? 0));
     this.dispatch({ type: "polled", at, holder, report, waiting: held.length > 0 || (holder !== null && hasMail(holder)) });
   }
 
@@ -107,6 +116,7 @@ export class CallMail {
     try {
       for (let e = this.events.shift(); e; e = this.events.shift()) {
         const [next, effects] = step(this.state, e);
+        recordMail(this.state, e, next, effects);
         this.state = next;
         for (const effect of effects) this.perform(effect, e.at);
       }

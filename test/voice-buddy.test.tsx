@@ -544,3 +544,30 @@ test('after a failed submit, a call that ends without the call tool stops the po
   await clock.advance(1000)
   expect(probe.callReads).toBe(reads)
 })
+
+test("with voice-mcp's flight recorder on, buddy.json carries the last steps as enums and numbers, never the words", async ($, on) => {
+  const { clock, files, reports } = callEngine(on)
+  files[`${DIR}/call.json`] = JSON.stringify({ pid: 1, session: 's1', startedAt: EPOCH, flight: true })
+  await $.tool.call({ tool: CALL, action: 'start' } as never)
+  await clock.advance(200)
+  files[GRANT] = grant(1, 'use the other branch')
+  await clock.advance(150)
+  const last = reports().at(-1)
+  expect(last.log).toEqual([
+    { seq: EPOCH + 150, event: { type: 'seen', owner: 'mine', epoch: EPOCH }, effects: [{ type: 'report', seq: EPOCH + 150, turn: 'idle', taking: null, done: 0, outcome: null }] },
+    { seq: EPOCH + 151, event: { type: 'seen', owner: 'mine', epoch: EPOCH, grant: 1 }, effects: [{ type: 'report', seq: EPOCH + 151, turn: 'idle', taking: 1, done: 0, outcome: null }, { type: 'confirm', n: 1 }] },
+    { seq: EPOCH + 152, event: { type: 'confirmed', ok: true }, effects: [{ type: 'submit', n: 1 }] },
+    { seq: EPOCH + 152, event: { type: 'settled', outcome: 'entered' }, effects: [{ type: 'report', seq: EPOCH + 152, turn: 'idle', taking: null, done: 1, outcome: 'entered' }] },
+  ])
+  expect(JSON.stringify(reports()).includes('branch')).toBe(false)
+})
+
+test('with the flight recorder off (call.json says nothing), buddy.json has no log', async ($, on) => {
+  const { clock, files, reports } = callEngine(on)
+  await $.tool.call({ tool: CALL, action: 'start' } as never)
+  await clock.advance(200)
+  files[GRANT] = grant(1, 'use the other branch')
+  await clock.advance(150)
+  expect(reports().length).toBe(3)
+  expect(reports().some((r: object) => 'log' in r)).toBe(false)
+})

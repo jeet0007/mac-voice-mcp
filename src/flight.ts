@@ -2,9 +2,11 @@
 import { appendFileSync, chmodSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import * as buddy from "../hooks/buddy-delivery.mjs";
 import { EFFECT_STRINGS, EVENT_STRINGS, type Effect, type Event } from "./call/engine/types.js";
 import { CONFIG, PKG } from "./config.js";
 import { FRAME_BYTES, wavHeader } from "./endpointer.js";
+import { MAIL_EFFECT_STRINGS, MAIL_EVENT_STRINGS, SESSION_ID, TAKERS, type MailEffect, type MailEvent, type MailState } from "./mail/types.js";
 import { cacheRoot, readJson, stopFile } from "./state/voice-mode.js";
 
 export type FlightMode = "off" | "on" | "audio";
@@ -39,20 +41,39 @@ const END_REASONS = ["end-of-turn", "no-speech", "max-duration", "cut", "stopped
 const SPEAK_REASONS = ["done", "stopped", "barge-in", "error", "fallback"] as const;
 const FLAG_ID = /^\d{8}-\d{6}-\d{3}$/;
 
-function engineStrings(table: Record<string, Record<string, readonly string[]>>): Record<string, readonly string[]> {
-  const out: Record<string, string[]> = { type: Object.keys(table) };
-  for (const fields of Object.values(table)) for (const [field, values] of Object.entries(fields)) (out[field] ??= []).push(...values);
+type Rule = readonly string[] | RegExp;
+interface Fields {
+  readonly [field: string]: Rule | Fields;
+}
+
+// One allowlist from one type table: `type` takes any of its names, and a field any value it allows for any type.
+function tableStrings(table: Readonly<Record<string, Fields>>): Record<string, Rule> {
+  const out: Record<string, Rule> = { type: Object.keys(table) };
+  const add = (fields: Fields, prefix: string): void => {
+    for (const [k, v] of Object.entries(fields)) {
+      if (v instanceof RegExp) out[prefix + k] = v;
+      else if (Array.isArray(v)) out[prefix + k] = [...((out[prefix + k] as readonly string[] | undefined) ?? []), ...(v as readonly string[])];
+      else add(v as Fields, `${prefix}${k}.`);
+    }
+  };
+  for (const fields of Object.values(table)) add(fields, "");
   return out;
 }
 
 // Any string not allowed here is dropped, so no transcript or spoken text can reach the log.
-const STRINGS: Record<string, Record<string, readonly string[] | RegExp>> = {
+const STRINGS: Record<string, Record<string, Rule>> = {
   "listen.start": { mode: ["turn", "call", "worklisten"] },
   "listen.end": { mode: ["turn", "call", "worklisten"], reason: END_REASONS },
   "speak.start": { engine: ["say", "kokoro"] },
   "speak.end": { reason: SPEAK_REASONS },
-  "call.event": engineStrings(EVENT_STRINGS),
-  "call.effect": engineStrings(EFFECT_STRINGS),
+  "call.event": tableStrings(EVENT_STRINGS),
+  "call.effect": tableStrings(EFFECT_STRINGS),
+  "mail.event": tableStrings(MAIL_EVENT_STRINGS),
+  "mail.effect": tableStrings(MAIL_EFFECT_STRINGS),
+  "mail.take": { by: TAKERS },
+  "mail.post": { to: SESSION_ID },
+  "buddy.event": tableStrings(buddy.EVENT_STRINGS),
+  "buddy.effect": tableStrings(buddy.EFFECT_STRINGS),
   "call.mute": { why: ["user", "speaking", "echo-gate"] },
   flag: { id: FLAG_ID },
 };
@@ -117,6 +138,34 @@ export function recordStep(event: Event, effects: readonly Effect[]): void {
   if (!flightEnabled()) return;
   flightEvent("call.event", flat(event), null);
   for (const effect of effects) flightEvent("call.effect", flat(effect), null);
+}
+
+/** A mail broker step. A poll that changed nothing is left out: there is one every 250 ms. */
+export function recordMail(before: MailState, event: MailEvent, after: MailState, effects: readonly MailEffect[]): void {
+  if (!flightEnabled()) return;
+  if (event.type === "polled" && !effects.length && JSON.stringify(before) === JSON.stringify(after)) return;
+  flightEvent("mail.event", flat(event), null);
+  for (const effect of effects) flightEvent("mail.effect", flat(effect), null);
+}
+
+/**
+ * Voice Buddy's traced steps from its buddy.json, those numbered past `after`. Returns the last number read.
+ * The file is the mod's: only the fields it may trace are read, and their strings pass the same allowlist.
+ */
+export function recordBuddy(report: unknown, after: number): number {
+  if (!flightEnabled()) return after;
+  const rows = (report as { log?: unknown } | null)?.log;
+  if (!Array.isArray(rows)) return after;
+  const pick = (o: unknown): FlightFields =>
+    Object.fromEntries(buddy.TRACE_FIELDS.filter((k) => o && typeof o === "object" && k in o).map((k) => [k, (o as Record<string, Field>)[k]]));
+  let last = after;
+  for (const row of rows.slice(-buddy.TRACE_RING) as { seq?: unknown; event?: unknown; effects?: unknown }[]) {
+    if (typeof row?.seq !== "number" || row.seq <= after) continue;
+    last = Math.max(last, row.seq);
+    flightEvent("buddy.event", { ...pick(row.event), seq: row.seq }, null);
+    if (Array.isArray(row.effects)) for (const fx of row.effects.slice(0, 8)) flightEvent("buddy.effect", pick(fx), null);
+  }
+  return last;
 }
 
 let ring: { t: number; frame: Buffer }[] = [];

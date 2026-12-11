@@ -106,6 +106,16 @@ Why the requeue after a withdrawal is safe: Voice Buddy writes `taking` before i
 `taking` report is on disk before the server's next read, so the server never requeues. If the re-read came
 after, it finds no grant and reports `withdrawn`.
 
+## Logging
+
+With the flight recorder on, every broker step goes to its log as `mail.event` and `mail.effect` lines, each
+batch this server takes as a `mail.take` naming the tool that took it, and Voice Buddy's own steps as
+`buddy.event` and `buddy.effect` lines copied from its `buddy.json`. Windows are logged by session id, never
+the words. The hook doesn't log: it runs in Claude Code's process and can't reach the recorder, and writing a
+file of its own for the server to read costs a write on every tool call. It is the only other taker, so a
+`polled` whose `waiting` went false with no `mail.take` or `grant` means the hook took them.
+[flight-recorder.md](flight-recorder.md) has the fields. With the recorder off, none of this runs.
+
 ## Latency
 
 The idle edge (words waited while Claude worked, then its turn ends) costs one server poll plus one Voice
@@ -120,4 +130,6 @@ already idle skip the server poll.
   words in flight, hook against grant, a timeout then a late submit, a drop then a retry, a stale epoch, three
   windows, work-listen in one window while a call is in another, a take lost to a reload or a hung submit,
   the holder's folder before any words, and a stale `*.taken` claim.
+- `test/mail-flight.test.mjs`: with the recorder on, a grant is logged with no words, takes name their tool,
+  Voice Buddy's steps are logged once with stray strings dropped; with it off, no flight folder.
 - `test/layers.test.mjs`: the broker imports only its own types and reads no clock, file or process.

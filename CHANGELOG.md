@@ -5,6 +5,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Added
+
+- **The flight recorder shows where your words went on a call.** With `VOICE_MCP_FLIGHT_RECORDER=on`, the log now follows each thing you say from the moment it is heard: which window's mailbox it went to, whether `say`, `listen` or `speak_and_listen` picked it up, and each step Voice Buddy took to hand it to an idle Claude. It logs counts, ages and window ids, never your words. With the recorder off (the default), nothing extra is written or read.
+
 ### Changed
 
 - **Voice Buddy is now part of the Mac Voice plugin.** In Claude Code, the voice status above the prompt, typing to interrupt, and handing over what you say on a call while Claude is idle now come with `mac-voice-mcp`, with nothing else to install. If you installed the separate `voice-buddy` plugin, update or uninstall it (`/plugin uninstall voice-buddy@mac-voice-mcp`): this release turns it into an empty plugin so the old copy stops running. **Update both plugins together**: until `voice-buddy` is updated too, the old copy runs beside the new one and can hand what you say on a call to Claude twice. Voice Buddy needs Claude Code 2.1.287 or later (2.1.286 in the Desktop app). The status checks voice-mcp's state every 150 ms instead of 240 ms, and a `VOICE_MCP_CACHE_DIR` with spaces around it now works for typing to interrupt too.

@@ -1,7 +1,7 @@
 // Voice Buddy, the mod half of the plugin: the voice band, type to interrupt, and idle delivery on a call. See docs/specs/voice-buddy.md.
 import type { EngineInterface, Register, Timer } from 'claude-code'
 import * as delivery from './buddy-delivery.mjs'
-import type { DeliveryEffect, DeliveryEvent, Grant, Report } from './buddy-delivery.mjs'
+import type { DeliveryEffect, DeliveryEvent, Grant, Report, TracedStep } from './buddy-delivery.mjs'
 import * as paths from './voice-paths.mjs'
 import { IDLE_DELIVERY_NOTE } from './voice-texts.mjs'
 import { CALL, SPEAK } from './voice-tools.mjs'
@@ -20,9 +20,14 @@ let reported = false // already said once that it couldn't
 let calls = delivery.initial
 /** buddy.json writes, in order: the server must never read an older report after a newer one. */
 let writes: Promise<unknown> = Promise.resolve()
+/** call.json says voice-mcp's flight recorder is on: buddy.json then carries the last steps, as numbers and enums. */
+let flight = false
+let untraced: TracedStep[] = []
+let traced: Array<TracedStep & { seq: number }> = []
 /** Moves idle delivery on and runs what it asks for. */
 function run($: EngineInterface, event: DeliveryEvent): void {
   const r = delivery.step(calls, event)
+  if (flight && (r.state !== calls || r.effects.length)) untraced.push(delivery.trace(event, r.effects))
   calls = r.state
   for (const fx of r.effects) perform($, fx).catch(() => {})
 }
@@ -88,19 +93,20 @@ function noticeTyping($: EngineInterface): void {
   })
 }
 
-type CallHere = { owner: 'other' | 'none' } | { owner: 'mine' | 'unbound'; startedAt: number | null }
+type CallHere = { owner: 'other' | 'none' } | { owner: 'mine' | 'unbound'; startedAt: number | null; flight: boolean }
 
 /** Whose call is on: this window's, another window's, or one the hook hasn't named a window for yet. */
 async function callHere($: EngineInterface, dir: string): Promise<CallHere> {
-  let call: { session?: unknown; startedAt?: unknown }
+  let call: { session?: unknown; startedAt?: unknown; flight?: unknown }
   try {
     call = JSON.parse(await $.fs.read(paths.callFile(dir)))
   } catch {
     return { owner: 'none' }
   }
   const startedAt = typeof call.startedAt === 'number' ? call.startedAt : null
-  if (typeof call.session !== 'string') return { owner: 'unbound', startedAt }
-  return call.session === (await $.session.id()) ? { owner: 'mine', startedAt } : { owner: 'other' }
+  const flight = call.flight === true
+  if (typeof call.session !== 'string') return { owner: 'unbound', startedAt, flight }
+  return call.session === (await $.session.id()) ? { owner: 'mine', startedAt, flight } : { owner: 'other' }
 }
 
 /** 0:42, 12:05 */
@@ -143,6 +149,7 @@ async function check($: EngineInterface, dir: string, call: CallHere | null): Pr
     run($, { type: 'seen', at, call: owner && owner !== 'none' ? { epoch: 0, owner } : null, grant: null, last: null })
     return
   }
+  flight = call.flight
   const epoch = call.startedAt
   const grant = await readJson<Grant>($, paths.grantFile(dir, session))
   const last = calls.epoch === epoch ? null : await readJson<Report>($, paths.buddyFile(dir, session))
@@ -163,14 +170,17 @@ async function perform($: EngineInterface, fx: DeliveryEffect): Promise<void> {
   switch (fx.type) {
     case 'watch':
       return wake($)
-    case 'report':
+    case 'report': {
+      if (flight) traced = [...traced, ...untraced.splice(0).map(t => ({ seq: fx.report.seq, ...t }))].slice(-delivery.TRACE_RING)
+      const report = flight ? { ...fx.report, log: traced } : fx.report
       writes = writes
         .then(async () => {
           const dir = await voiceModeDir($)
-          if (dir) await $.fs.write(paths.buddyFile(dir, await $.session.id()), JSON.stringify(fx.report))
+          if (dir) await $.fs.write(paths.buddyFile(dir, await $.session.id()), JSON.stringify(report))
         })
         .catch(() => {})
       return
+    }
     case 'confirm':
       await writes // the server sees "taking" before anything is submitted
       return run($, { type: 'confirmed', ok: await stillGranted($, fx.n).catch(() => false) })
