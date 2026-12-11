@@ -53,9 +53,10 @@ jobs:
           else
             npm publish --access public
           fi
+      # Pinned: "latest" can be a release whose binaries aren't uploaded yet (v1.8.25 and v1.8.26 had none).
       - name: Install mcp-publisher
         run: |
-          curl -L "https://github.com/modelcontextprotocol/registry/releases/latest/download/mcp-publisher_$(uname -s | tr '[:upper:]' '[:lower:]')_$(uname -m | sed 's/x86_64/amd64/;s/aarch64/arm64/').tar.gz" | tar xz mcp-publisher
+          curl -fL "https://github.com/modelcontextprotocol/registry/releases/download/v1.8.24/mcp-publisher_$(uname -s | tr '[:upper:]' '[:lower:]')_$(uname -m | sed 's/x86_64/amd64/;s/aarch64/arm64/').tar.gz" | tar xz mcp-publisher
       - name: Publish to the MCP Registry
         run: |
           v="${GITHUB_REF_NAME#v}"
