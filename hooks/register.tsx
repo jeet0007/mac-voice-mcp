@@ -1,13 +1,15 @@
 // Voice Buddy, the mod half of the plugin: the voice band, type to interrupt, and idle delivery on a call. See docs/specs/voice-buddy.md.
 import type { EngineInterface, Register, Timer } from 'claude-code'
+import * as delivery from './buddy-delivery.mjs'
+import type { CallOwner, DeliveryEvent } from './buddy-delivery.mjs'
 import * as paths from './voice-paths.mjs'
 import { IDLE_DELIVERY_NOTE } from './voice-texts.mjs'
 
 /** voice-mcp's tools, under any server scope: plugin, user or project. */
 const SPEAK = /(^|__)speak_and_listen$/
 const CALL = /(^|__)call$/
-/** How often, on a call with Claude idle, the inbox is checked. */
-const INBOX_POLL_MS = 150
+/** How often the band refreshes and, on a call with Claude idle, the inbox is checked. */
+const TICK_MS = 150
 /** How long a spoken update (listen: false) may still be playing after its call returned. */
 const UPDATE_PLAYS_MS = 30_000
 
@@ -17,11 +19,13 @@ let signalled = false // already told voice-mcp, since the last voice turn start
 let reported = false // already said once that it couldn't
 
 // --- A call ---
-let onCall = false // this window started a call (and hasn't seen it end)
-let mainTurn = false // Claude's main loop is in a turn: its tool calls and the hook deliver the inbox then
-let delivering = false // one $.prompt.submit at a time
-let deliveryBroken = false // $.prompt.submit failed on this call: leave the inbox to listen, say and the hook
-let inboxTimer: Timer | null = null
+let calls = delivery.initial
+/** Moves idle delivery on, and returns what it asks for. */
+function act(event: DeliveryEvent) {
+  const r = delivery.step(calls, event)
+  calls = r.state
+  return r.effects
+}
 /** When this window's call started (call.json's startedAt), while it's on; null otherwise. */
 let callStartedAt: number | null = null
 
@@ -29,7 +33,6 @@ let callStartedAt: number | null = null
 /** What the buddy shows now; null hides it. */
 let mood: Mood | null = null
 let timer: Timer | null = null
-const REFRESH_MS = 240 // check what the voice turn is doing about 4 times a second
 type Mood = 'speaking' | 'listening' | 'transcribing' | 'waiting' | 'standby' | 'call' | 'muted'
 const LABELS: Record<Mood, string> = {
   speaking: 'Speaking',
@@ -85,7 +88,7 @@ function noticeTyping($: EngineInterface): void {
   })
 }
 
-type CallHere = { owner: 'none' } | { owner: 'other' } | { owner: 'mine' | 'unbound'; startedAt: number | null }
+type CallHere = { owner: Exclude<CallOwner, 'mine' | 'unbound'> } | { owner: 'mine' | 'unbound'; startedAt: number | null }
 
 /** Whose call is on: this window's, another window's, or one the hook hasn't named a window for yet. */
 async function callHere($: EngineInterface, dir: string): Promise<CallHere> {
@@ -100,29 +103,14 @@ async function callHere($: EngineInterface, dir: string): Promise<CallHere> {
   return call.session === (await $.session.id()) ? { owner: 'mine', startedAt } : { owner: 'other' }
 }
 
-/** When this window's call started, or null when it has none. */
-async function callStart($: EngineInterface, dir: string): Promise<number | null> {
-  if (!onCall) return null
-  const call = await callHere($, dir)
-  return call.owner === 'mine' || call.owner === 'unbound' ? call.startedAt : null
-}
-
-function leaveCall(): void {
-  onCall = false
-  inboxTimer?.cancel()
-  inboxTimer = null
-}
-
 /** 0:42, 12:05 */
 function duration(s: number): string {
   return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`
 }
 
-/** What this window's voice is doing now, or null when it's off here. */
-async function currentMood($: EngineInterface): Promise<Mood | null> {
-  const dir = await voiceModeDir($)
-  if (!dir) return null
-  callStartedAt = await callStart($, dir)
+/** What this window's voice is doing now, or null when it's off here. `call` is null with no call here. */
+async function currentMood($: EngineInterface, dir: string, call: CallHere | null): Promise<Mood | null> {
+  callStartedAt = call?.owner === 'mine' || call?.owner === 'unbound' ? call.startedAt : null
   if (running > 0 || callStartedAt !== null || (await $.clock.now()) <= updateUntil) {
     try {
       const { phase } = JSON.parse(await $.fs.read(paths.phaseFile(dir))) as { phase?: string }
@@ -159,33 +147,28 @@ async function readInbox($: EngineInterface, inbox: string): Promise<Array<{ fil
   return out
 }
 
-/** On a call with Claude idle: hand what the user said to Claude as their next message. */
-async function deliverInbox($: EngineInterface): Promise<void> {
-  if (!onCall || mainTurn || delivering || deliveryBroken) return
-  // Taken before the first await, so a poll that starts while this one waits on the disk skips.
-  delivering = true
+/** On a call with Claude idle, after a poll took the delivery slot: hand what the user said to Claude as their next message. */
+async function deliverInbox($: EngineInterface, dir: string, owner: CallOwner): Promise<void> {
+  if (!act({ type: 'call.seen', owner }).some((fx) => fx.type === 'submit')) return
+  let settled: DeliveryEvent = { type: 'submit.settled', outcome: 'skipped' }
+  let entries: Array<{ file: string; text: string }> = []
   try {
-    const dir = await voiceModeDir($)
-    if (!dir) return
-    const call = await callHere($, dir)
-    // Another window's call, or none: the words aren't for this window, even if the call was here before.
-    if (call.owner === 'none' || call.owner === 'other') return leaveCall()
-    if (call.owner === 'unbound') return
-    const entries = await readInbox($, paths.inboxDir(dir))
+    entries = await readInbox($, paths.inboxDir(dir))
     if (!entries.length) return
     // Blanked before submitting, so the hook can't hand the same words over again mid-turn.
     // voice-mcp removes the blank files.
     for (const e of entries) await $.fs.write(e.file, '')
     try {
       const r = await $.prompt.submit({ text: entries.map((e) => e.text).join('\n'), asUser: true })
-      if (r.drop !== undefined) throw new Error(r.drop)
+      settled = r.drop === undefined ? { type: 'submit.settled', outcome: 'ok' } : { type: 'submit.settled', outcome: 'dropped', reason: r.drop }
     } catch (err) {
-      for (const e of entries) await $.fs.write(e.file, JSON.stringify({ text: e.text, at: await $.clock.now() }))
-      deliveryBroken = true
-      $.ui.toast(`voice-buddy can't pass on what you say while Claude is idle (${err instanceof Error ? err.message : String(err)}); Claude hears it at its next tool call or listen`)
+      settled = { type: 'submit.settled', outcome: 'threw', reason: err instanceof Error ? err.message : String(err) }
     }
   } finally {
-    delivering = false
+    for (const fx of act(settled)) {
+      if (fx.type === 'restore') for (const e of entries) await $.fs.write(e.file, JSON.stringify({ text: e.text, at: await $.clock.now() }))
+      if (fx.type === 'toast') $.ui.toast(fx.text)
+    }
   }
 }
 
@@ -199,38 +182,34 @@ async function resumeCall($: EngineInterface): Promise<void> {
   } catch {
     return // no call
   }
-  onCall = true
-  deliveryBroken = false
-  watchInbox($)
+  if (act({ type: 'call.start' }).some((fx) => fx.type === 'watch')) wake($)
 }
 
-function watchInbox($: EngineInterface): void {
-  if (inboxTimer) return
-  inboxTimer = $.clock.every(INBOX_POLL_MS, () => {
-    deliverInbox($).catch(() => {})
-  })
-}
-
-/** Keep the buddy in step with the voice turn, until voice is off here. */
-function animate($: EngineInterface): void {
+/** Keep the band in step with the voice turn, and deliver on a call, until both are off here. */
+function wake($: EngineInterface): void {
   if (timer) return
-  tick($).catch(() => {})
-  timer = $.clock.every(REFRESH_MS, () => {
-    tick($).catch(() => {})
+  tick($, false).catch(() => {})
+  timer = $.clock.every(TICK_MS, () => {
+    tick($, true).catch(() => {})
   })
 }
 
 let shownSecond = -1 // the call duration on screen
 
-async function tick($: EngineInterface): Promise<void> {
-  const now = await currentMood($)
+/** One beat: the band, and with `poll`, idle delivery. Both read call.json once. */
+async function tick($: EngineInterface, poll: boolean): Promise<void> {
+  const check = poll && act({ type: 'poll' }).some((fx) => fx.type === 'check')
+  const dir = await voiceModeDir($)
+  const call = dir && calls.call !== 'off' ? await callHere($, dir) : null
+  if (check) deliverInbox($, dir ?? '', call?.owner ?? 'none').catch(() => {})
+  const now = dir ? await currentMood($, dir, call) : null
   const second = callStartedAt === null ? -1 : Math.max(0, Math.floor(((await $.clock.now()) - callStartedAt) / 1000))
   if (now !== mood || second !== shownSecond) {
     shownSecond = second
     mood = now
     $.ui.invalidate('ui.render')
   }
-  if (mood === null) {
+  if (mood === null && calls.call === 'off') {
     timer?.cancel()
     timer = null
   }
@@ -240,7 +219,7 @@ export const register: Register = on => {
   on('tool.call', { tool: SPEAK }, async ($, e, next) => {
     running++
     signalled = false
-    animate($)
+    wake($)
     try {
       return await next(e)
     } finally {
@@ -253,12 +232,10 @@ export const register: Register = on => {
     signalled = false
     const r = await next(e)
     const action = (e as { action?: unknown }).action
-    if (action === 'end') onCall = false
+    if (action === 'end') act({ type: 'call.end' })
     if (action === 'start' && r.deny === undefined && !r.isError) {
-      onCall = true
-      deliveryBroken = false
-      watchInbox($)
-      animate($)
+      act({ type: 'call.start' })
+      wake($)
       return { ...r, context: [...(r.context ?? []), IDLE_DELIVERY_NOTE] }
     }
     return r
@@ -266,11 +243,11 @@ export const register: Register = on => {
 
   // Only the main loop's turns count: a subagent's run inside one doesn't change who reads the inbox.
   on('turn.start', ($, e, next) => {
-    if (!e.agentId) mainTurn = true
+    if (!e.agentId) act({ type: 'turn.start' })
     return next(e)
   })
   on('turn.complete', ($, e, next) => {
-    if (!e.agentId) mainTurn = false
+    if (!e.agentId) act({ type: 'turn.complete' })
     return next(e)
   })
 
@@ -290,7 +267,7 @@ export const register: Register = on => {
   // A new window, or a reload, while voice-mcp listens for "Claude, …" here: show the buddy.
   // After a reload mid-call, carry on delivering what the user says.
   on('session.start', async ($, e, next) => {
-    animate($)
+    wake($)
     await resumeCall($).catch(() => {})
     return next(e)
   })
