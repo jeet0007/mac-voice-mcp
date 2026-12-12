@@ -30,6 +30,7 @@ const missedNote = (count: number, error: string) =>
   `so you may have missed words. Tell them, say what you did hear, and that the failure is recorded in ${sttFailureFile()}.)`;
 
 const WATCH_MS = 250;
+const HANDOVER_MS = 10_000;
 const EARLY_FAILURE_MS = 300;
 // Fractions are fine: the tests use seconds.
 const IDLE_MS = Math.max(0.01, envNum("VOICE_MCP_CALL_IDLE_MINUTES", 30)) * 60_000;
@@ -86,14 +87,7 @@ export class Call {
   async start(signal?: AbortSignal): Promise<"started" | "already"> {
     if (this.on) return "already";
     await this.closing;
-    let session: AudioSession;
-    try {
-      session = await openAudio({ purpose: "call", signal });
-    } catch (e) {
-      // A call that moved here but never started leaves no call.json naming us behind.
-      if (parseCall(readJson(callFile()))?.pid === process.pid) rmSync(callFile(), { force: true });
-      throw e;
-    }
+    const session = await openAudio({ purpose: "call", signal });
     const ctl = new AbortController();
     this.session = session;
     this.ctl = ctl;
@@ -102,7 +96,7 @@ export class Call {
     rmSync(permissionFile(), { force: true });
     const now = Date.now();
     const handed = parseCall(readJson(callFile()));
-    const handedAt = handed?.pid === process.pid ? handed.startedAt : null;
+    const handedAt = handed?.movingTo === process.pid ? handed.startedAt : null;
     this.startedAt = handedAt ?? now;
     this.movingTo = null;
     const duplex = session.interrupt === "none" ? "half" : "full";
@@ -271,8 +265,12 @@ export class Call {
       rmSync(callFile(), { force: true });
       stopBubble();
     } else {
-      writeCall({ pid: this.movingTo, startedAt: this.startedAt });
+      // No session: this window's Voice Buddy stops at once, and the new window's hook names itself.
+      writeCall({ pid: process.pid, startedAt: this.startedAt, movingTo: this.movingTo });
       leaveBubble();
+      setTimeout(() => {
+        if (!this.on && parseCall(readJson(callFile()))?.pid === process.pid) rmSync(callFile(), { force: true });
+      }, HANDOVER_MS).unref(); // the new window never took the call (its start was cancelled, or another took the mic)
     }
     rmSync(muteFile(), { force: true });
     rmSync(levelsFile(), { force: true });

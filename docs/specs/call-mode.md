@@ -61,11 +61,13 @@ Claude is still writing (MCP only sees finished tool calls), telephony, cloud sp
   server finds the mic lock held by a call and adds `movingTo: <its pid>` to `call.json`
   (`askCallToMove`), then keeps waiting for the lock. The old server's poll sees it within 250 ms and ends
   its call ("the user moved the call to another window"). Instead of removing `call.json` it rewrites it as
-  `{ pid: <new pid>, startedAt }`: the same start time, so the bubble's clock carries on, and no `session`,
-  so the new window's hook names itself. It leaves its bubble up. Its mic closing frees the lock, and the
-  new server starts the call with that `startedAt` and replaces the bubble. If the new start fails after
-  that, it removes the `call.json` naming it. An older server that ignores `movingTo` makes the start time
-  out as a busy mic.
+  `{ pid: <its own pid>, startedAt, movingTo }`: the same start time, so the bubble's clock carries on, and no
+  `session`, so its window's Voice Buddy stops and the new window's hook names itself. It leaves its bubble up.
+  Its mic closing frees the lock, and the new server, finding `movingTo` naming it, starts the call with that
+  `startedAt` and replaces the bubble. The old server stays named until then because only it knows it is off
+  the call: if the new window never takes it (its start was cancelled, or a third window took the mic), the
+  old server removes `call.json` after 10 s, which closes the bubble. An older server that ignores `movingTo`
+  makes the start time out as a busy mic.
 
 ### Tools (MCP)
 

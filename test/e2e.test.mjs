@@ -1656,6 +1656,21 @@ test("starting a call in another window moves it there: same start time, the bub
   }
 });
 
+test("a move nobody takes: the old window lets go of the call file within ten seconds", { skip: process.platform === "win32" }, async () => {
+  const sb = sandbox();
+  const a = await callOn(sb, sb.env({ STUB_SCENARIO: "silent" }));
+  try {
+    bindCall(sb, "s1");
+    const before = JSON.parse(readFileSync(callFile(sb), "utf8"));
+    writeFileSync(callFile(sb), JSON.stringify({ ...before, movingTo: process.pid })); // a window that asks, then gives up
+    assert.match(text(await a.client.callTool({ name: "listen", arguments: { wait_seconds: 2 } })), /moved the call to another window/);
+    assert.deepEqual(JSON.parse(readFileSync(callFile(sb), "utf8")), { pid: before.pid, startedAt: before.startedAt, movingTo: process.pid }, "still named, for the bubble");
+    assert.ok(await waitFor(() => !existsSync(callFile(sb)), 12_000), "removed once nobody took it");
+  } finally {
+    await a.client.close();
+  }
+});
+
 test("no call bubble when it isn't built, VOICE_MCP_CALL_BUBBLE=0, or another server's is already up", { skip: process.platform === "win32" }, async () => {
   for (const [why, prepare, extra] of [
     ["not built", () => {}, {}],

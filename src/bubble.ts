@@ -1,5 +1,5 @@
 // Starts and stops the floating call bubble and pipes it the live transcript. See docs/specs/call-bubble.md.
-import { type ChildProcess, spawn } from "node:child_process";
+import { type ChildProcess, spawn, spawnSync } from "node:child_process";
 import { readFileSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { CONFIG, log } from "./config.js";
@@ -56,6 +56,9 @@ function launch(replacing: boolean): void {
   writeFileSync(pidFile(), String(bubble.pid));
   if (!other) return;
   setTimeout(() => {
+    // The pid file may be stale and its pid reused: only ever stop a call bubble.
+    const command = spawnSync("ps", ["-o", "command=", "-p", String(running)], { encoding: "utf8" }).stdout ?? "";
+    if (!command.includes(nativeBin("call-bubble"))) return;
     try {
       process.kill(running, "SIGTERM");
     } catch {
