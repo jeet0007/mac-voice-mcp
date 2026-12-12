@@ -1,5 +1,5 @@
 // Starts and stops the floating call bubble and pipes it the live transcript. See docs/specs/call-bubble.md.
-import { type ChildProcess, spawn } from "node:child_process";
+import { type ChildProcess, spawn, spawnSync } from "node:child_process";
 import { readFileSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { CONFIG, log } from "./config.js";
@@ -21,24 +21,28 @@ let child: ChildProcess | null = null;
 let wanted = false;
 export const bubbleWanted = () => wanted;
 
-export function startBubble(): void {
+// replacing: the call moved here, so take over the other server's bubble: ours opens on top of it, then it goes.
+export function startBubble({ replacing = false } = {}): void {
   if (!CONFIG.callBubble) return;
   const state = nativeState("call-bubble");
   if (state === "absent") return;
   wanted = true;
-  if (state === "built") return launch();
+  if (state === "built") return launch(replacing);
   buildNative("call-bubble").then(
     (msg) => {
       log(msg);
-      if (wanted) launch();
+      if (wanted) launch(replacing);
     },
     (e: unknown) => log(`couldn't rebuild the call bubble: ${errorMessage(e)}`),
   );
 }
 
-function launch(): void {
+const REPLACE_AFTER_MS = 1000;
+
+function launch(replacing: boolean): void {
   const running = Number(read(pidFile()));
-  if (child || (running > 0 && isAlive(running))) return;
+  const other = running > 0 && isAlive(running);
+  if (child || (other && !replacing)) return;
   const bubble = spawn(nativeBin("call-bubble"), [], { stdio: ["pipe", "ignore", "ignore"], env: { ...process.env, VOICE_MCP_CACHE_DIR: CONFIG.cacheDir } });
   bubble.on("error", (e) => log(`couldn't start the call bubble: ${e.message}`));
   bubble.stdin?.on("error", () => {}); // a bubble that died must not crash the server
@@ -50,6 +54,23 @@ function launch(): void {
   if (!bubble.pid) return;
   child = bubble;
   writeFileSync(pidFile(), String(bubble.pid));
+  if (!other) return;
+  setTimeout(() => {
+    // The pid file may be stale and its pid reused: only ever stop a call bubble.
+    const command = spawnSync("ps", ["-o", "command=", "-p", String(running)], { encoding: "utf8" }).stdout ?? "";
+    if (!command.includes(nativeBin("call-bubble"))) return;
+    try {
+      process.kill(running, "SIGTERM");
+    } catch {
+      // already gone
+    }
+  }, REPLACE_AFTER_MS).unref();
+}
+
+/** The call moved to another server: leave the bubble on screen for it to replace. */
+export function leaveBubble(): void {
+  wanted = false;
+  child = null;
 }
 
 // Synchronous, so a shutdown that exits right after still stops it.

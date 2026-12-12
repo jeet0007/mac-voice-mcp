@@ -3,11 +3,12 @@ export interface Entry {
   text: string;
   at: number;
 }
-/** What call.json says: the server holding the call, the window holding it once the hook names one, and when it started. */
+/** What call.json says: the server holding the call, the window holding it once the hook names one, when it started, and the server it is moving to. */
 export interface CallMark {
   pid: number | null;
   session: string | null;
   startedAt: number | null;
+  movingTo: number | null;
 }
 /** listening.state or stop: when it was written, and for which window, when it names one. */
 export interface Mark {

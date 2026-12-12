@@ -28,7 +28,7 @@ test checks its copy of the lookup.
 | `stop` | Voice Buddy | server | `{"at", "session"}`. The user started typing at `at` ms. |
 | `sessions/<session>/` | server | server, hook, Voice Buddy | One window's mailbox: what the user said to it. See [mailboxes.md](mailboxes.md). |
 | `phase.json` | server | Voice Buddy, call bubble | `{"phase", "at"}`. What the voice turn is doing now. |
-| `call.json` | server, hook | server, hook, Voice Buddy, call bubble | Who is on a call, and which session it belongs to. |
+| `call.json` | server, hook | server, hook, Voice Buddy, call bubble | Who is on a call, which session it belongs to, and `movingTo` while another window's call start asks for it. |
 | `mute` | call bubble | server | Present while the call is muted. The mic hears nothing. |
 | `levels` | server | call bubble | `<dB> <threshold dB>`. The mic level during a call, for the bubble's glow. |
 | `permission` | hook | server | `{"at"}`. Claude Code shows a permission prompt during a call. |

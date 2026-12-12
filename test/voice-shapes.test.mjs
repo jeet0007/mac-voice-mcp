@@ -12,11 +12,12 @@ test("a mailbox entry is its text and time, nothing else", () => {
   }
 });
 
-test("call.json is whose call it is and when it started; any of it can be missing", () => {
-  assert.deepEqual(parseCall({ pid: 1, session: "s1", startedAt: 1000, duplex: "full" }), { pid: 1, session: "s1", startedAt: 1000 });
-  assert.deepEqual(parseCall({ pid: 1, startedAt: 1000 }), { pid: 1, session: null, startedAt: 1000 }, "no window named yet");
-  assert.deepEqual(parseCall({ pid: 1.5, session: "", startedAt: "1000" }), { pid: null, session: null, startedAt: null }, "wrong types count as missing");
-  assert.deepEqual(parseCall({}), { pid: null, session: null, startedAt: null });
+test("call.json is whose call it is, when it started, and where it is moving; any of it can be missing", () => {
+  assert.deepEqual(parseCall({ pid: 1, session: "s1", startedAt: 1000, duplex: "full" }), { pid: 1, session: "s1", startedAt: 1000, movingTo: null });
+  assert.deepEqual(parseCall({ pid: 1, startedAt: 1000 }), { pid: 1, session: null, startedAt: 1000, movingTo: null }, "no window named yet");
+  assert.deepEqual(parseCall({ pid: 1, startedAt: 1000, movingTo: 2 }), { pid: 1, session: null, startedAt: 1000, movingTo: 2 }, "another window asked for it");
+  assert.deepEqual(parseCall({ pid: 1.5, session: "", startedAt: "1000", movingTo: "2" }), { pid: null, session: null, startedAt: null, movingTo: null }, "wrong types count as missing");
+  assert.deepEqual(parseCall({}), { pid: null, session: null, startedAt: null, movingTo: null });
   for (const bad of [null, undefined, "call", 3, []]) assert.equal(parseCall(bad), null, JSON.stringify(bad));
 });
 
