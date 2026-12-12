@@ -1628,6 +1628,34 @@ test("the call bubble starts with a call, one per Mac, and stops at the call's e
   assert.deepEqual(bubbleLog(sb), [`bubble start ${cacheDir(sb)}`, "bubble stopped", `bubble start ${cacheDir(sb)}`, "bubble stopped"]);
 });
 
+test("starting a call in another window moves it there: same start time, the bubble replaced in place, the old window told", { skip: process.platform === "win32" }, async () => {
+  const sb = sandbox();
+  builtBubble(sb);
+  const a = await callOn(sb, sb.env({ STUB_SCENARIO: "silent" }));
+  const b = await connect(sb.env({ STUB_SCENARIO: "silent" }));
+  try {
+    bindCall(sb, "s1");
+    const before = JSON.parse(readFileSync(callFile(sb), "utf8"));
+    assert.ok(await waitFor(() => bubbleLog(sb).length === 1, 1000));
+
+    const started = await b.client.callTool({ name: "call", arguments: { action: "start" } });
+    assert.equal(started.isError, false, text(started));
+    const after = JSON.parse(readFileSync(callFile(sb), "utf8"));
+    assert.notEqual(after.pid, before.pid, "the new window's server holds the call");
+    assert.equal(after.startedAt, before.startedAt, "the call's clock carries on");
+    assert.equal(after.session, undefined, "no window named yet: the new window's hook names itself");
+    assert.ok(await waitFor(() => bubbleLog(sb).length === 3, 3000), "the new bubble opened, then the old one went");
+    assert.deepEqual(bubbleLog(sb), [`bubble start ${cacheDir(sb)}`, `bubble start ${cacheDir(sb)}`, "bubble stopped"], "opened before the old one went: no gap");
+
+    assert.match(text(await a.client.callTool({ name: "listen", arguments: { wait_seconds: 1 } })), /^\(The call ended: the user moved the call to another window\./);
+    bindCall(sb, "s2");
+    assert.equal(JSON.parse(readFileSync(callFile(sb), "utf8")).session, "s2");
+  } finally {
+    await b.client.close();
+    await a.client.close();
+  }
+});
+
 test("no call bubble when it isn't built, VOICE_MCP_CALL_BUBBLE=0, or another server's is already up", { skip: process.platform === "win32" }, async () => {
   for (const [why, prepare, extra] of [
     ["not built", () => {}, {}],

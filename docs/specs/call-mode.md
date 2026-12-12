@@ -57,6 +57,15 @@ Claude is still writing (MCP only sees finished tool calls), telephony, cloud sp
   (default 30) with nobody speaking. Ending stops the recorder within 1 s, releases the lock and discards
   undelivered words. Nothing is spoken. Claude notes the end on screen.
 - **One call per Mac:** another window's `speak_and_listen` returns "on a call in another window".
+- **Moving a call:** starting a call in another window moves the call there, without hanging up. The new
+  server finds the mic lock held by a call and adds `movingTo: <its pid>` to `call.json`
+  (`askCallToMove`), then keeps waiting for the lock. The old server's poll sees it within 250 ms and ends
+  its call ("the user moved the call to another window"). Instead of removing `call.json` it rewrites it as
+  `{ pid: <new pid>, startedAt }`: the same start time, so the bubble's clock carries on, and no `session`,
+  so the new window's hook names itself. It leaves its bubble up. Its mic closing frees the lock, and the
+  new server starts the call with that `startedAt` and replaces the bubble. If the new start fails after
+  that, it removes the `call.json` naming it. An older server that ignores `movingTo` makes the start time
+  out as a busy mic.
 
 ### Tools (MCP)
 

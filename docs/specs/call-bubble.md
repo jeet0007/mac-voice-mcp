@@ -58,6 +58,10 @@ focus from what you're typing.
 - One bubble per Mac, whichever server started it. `launch()` skips when this server already has a child
   or when the pid in `voice-mode/bubble.pid` is alive. On exit the server removes the pid file, but only
   if it still holds that bubble's pid.
+- A call that moves to another window keeps its bubble on screen. The old server forgets its child
+  (`leaveBubble`). The new server's `startBubble({ replacing: true })` opens its own bubble, which takes the
+  saved position, and stops the old one a second later. Two pills in one spot look like one, so nothing
+  blinks, and the live transcript comes from the server now holding the call.
 - The bubble gets `VOICE_MCP_CACHE_DIR` set to the server's cache folder, so both sides read the same
   `voice-mode/` files.
 - `bubbleWanted()` is true while a call is on and the bubble is (or will be) showing. The call reads it
