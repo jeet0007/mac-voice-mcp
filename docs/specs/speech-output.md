@@ -253,6 +253,25 @@ from the call to the first sound, and whether the model was loaded for this turn
 
 If the caller aborts, or the player stops reading, the generator cancels the worker request.
 
+### Pre-roll
+
+Kokoro can synthesize slower than it plays. Measured on an M-series Mac with load around 6.7 (2026-12-10), q8
+ran at 0.8 to 1.3 times real time, so the next chunk was often not ready when the one before it ended. The flight
+logs showed a 1 to 2 s silence in most replies of more than one chunk. So the generator holds the first chunk
+until playing can run to the end without running dry.
+
+`prerollUntil(requestedAt, arrived, toCome)` predicts when each later chunk will be ready, from how long the
+latest chunk took per character, and when playback would reach it, from the audio per character so far. It
+returns the earliest start at which every later chunk is ready before it is needed. It works from the latest
+chunk, not the first, so a cold or swapped-out start that made chunk 0 slow doesn't hold the rest. It is worked
+out again as each chunk arrives. It never holds past `MAX_PREROLL_MS` (1.5 s) after the first chunk: on a call, silence before Claude answers
+reads as "you didn't hear me". Measured on 15 replies under load (2026-12-10): `main` paused mid-reply in 7 (10 s
+of silence in all), a 2.5 s cap in 1 (0.2 s), and the cap raised the median wait for the first word from 1.6 s
+to 3.6 s, so it was lowered to 1.5 s. With 1.5 s, on another 15: `main` paused in 11 (10.2 s, worst 3.2 s), the
+branch in 2 (0.7 s, worst 0.6 s), and the median first word went from 2.2 s to 2.6 s. A one-chunk reply, and a reply synthesized faster than it
+plays, starts at once. A hold longer than nothing is logged as `speak.preroll`, and `speak.gap` counts from when
+playback really started.
+
 ### Edge trimming and pauses
 
 Kokoro pads each chunk with about 0.3 s of near-silence before and 0.5 s after, so every chunk boundary used to

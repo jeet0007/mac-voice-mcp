@@ -96,3 +96,25 @@ test("if Kokoro fails mid-reply, unspoken() is exactly the text not yet handed t
   assert.equal(buffers.length, 1);
   assert.equal(unspoken, "The second part ends at a comma, and the rest of it is long enough to be its own chunk here.");
 });
+
+test("prerollUntil: a one-chunk reply, or one synthesized faster than it plays, starts at once", async () => {
+  const { prerollUntil } = await import("../dist/speech/synthesize.js");
+  assert.equal(prerollUntil(0, [{ at: 1000, chars: 20, audioMs: 2000 }], []), -Infinity);
+  // 50 ms of synthesis per char, 100 ms of audio per char: the next 20 chars are ready at 2000, while the first chunk plays until 3000.
+  assert.equal(prerollUntil(0, [{ at: 1000, chars: 20, audioMs: 2000 }], [20]), 0);
+});
+
+test("prerollUntil: slower than real time, playback waits so the last chunk is ready in time", async () => {
+  const { prerollUntil } = await import("../dist/speech/synthesize.js");
+  // 125 ms per char to synthesize, 100 ms of audio per char. Chunks of 20 chars arrive at 2500, 5000 and 7500,
+  // and each plays for 2000 ms, so starting at 3500 plays them at 3500, 5500 and 7500: just in time.
+  assert.equal(prerollUntil(0, [{ at: 2500, chars: 20, audioMs: 2000 }], [20, 20]), 3500);
+  // The speed comes from the latest chunk, not a cold first one: 1500 ms for the second 20 chars is 75 ms a char.
+  assert.equal(prerollUntil(0, [{ at: 2000, chars: 20, audioMs: 2000 }, { at: 3500, chars: 20, audioMs: 2000 }], [20]), 1000);
+});
+
+test("prerollUntil: a very slow worker never holds the reply more than MAX_PREROLL_MS after its first chunk", async () => {
+  const { prerollUntil, MAX_PREROLL_MS } = await import("../dist/speech/synthesize.js");
+  assert.equal(MAX_PREROLL_MS, 1500);
+  assert.equal(prerollUntil(0, [{ at: 10_000, chars: 10, audioMs: 1000 }], [40, 40]), 11_500);
+});
