@@ -12,7 +12,7 @@ This spec covers how voice-mcp hears and plays sound. It covers the audio port, 
 
 `openAudio({ purpose })` takes one of four purposes.
 
-- `turn` and `call` take the mic lock. A call's lock makes every other session give up at once instead of waiting.
+- `turn` and `call` take the mic lock. A call's lock makes every other session give up at once instead of waiting, except another call, which asks the call to move ([call mode](call-mode.md)).
 - `worklisten` never takes the lock. It gives way to any of the others.
 - `doctor` takes nothing.
 
@@ -91,7 +91,7 @@ One voice turn runs at a time across every voice-mcp on the Mac. Several Claude 
 
 The lock is the file `mic.lock` in the cache folder, created atomically with `O_EXCL` (`openSync(file, "wx")`). It holds the owner's `pid`, its start time `since`, and `call: true` for a lock held for a whole call (`src/call/session.ts`). The owner removes it on release, and on a normal process exit mid-turn. Release removes the file only if it still names this owner.
 
-A turn waits for a held lock, polling every 250 ms, up to `VOICE_MCP_LOCK_WAIT_SECONDS`. It then fails with a `MicBusyError` that tells Claude to tell the user on screen. A lock held for a call makes a waiter give up at once with `ON_A_CALL_ELSEWHERE`.
+A turn waits for a held lock, polling every 250 ms, up to `VOICE_MCP_LOCK_WAIT_SECONDS`. It then fails with a `MicBusyError` that tells Claude to tell the user on screen. A lock held for a call makes a waiter give up at once with `ON_A_CALL_ELSEWHERE`. A waiter starting a call instead asks that call to move (`askCallToMove`) and keeps waiting.
 
 A lock is stale, and taken over, in these cases.
 

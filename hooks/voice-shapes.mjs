@@ -14,6 +14,7 @@ export function parseCall(raw) {
     pid: Number.isInteger(raw.pid) ? raw.pid : null,
     session: sessionOf(raw),
     startedAt: Number.isFinite(raw.startedAt) ? raw.startedAt : null,
+    movingTo: Number.isInteger(raw.movingTo) ? raw.movingTo : null,
   };
 }
 

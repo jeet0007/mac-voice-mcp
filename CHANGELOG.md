@@ -5,6 +5,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Changed
+
+- **Starting a call in another window moves the call there.** Before, a second window refused until you hung up in the first. Now the first window lets go, the second takes the mic within about half a second, and the call bubble stays on screen with its timer running. The first window's Claude is told the call moved. A voice turn in another window still gives up at once.
+
 ## [0.13.0] - 2026-12-11
 
 ### Added

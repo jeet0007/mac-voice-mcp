@@ -1,9 +1,9 @@
 // The call session shell: audio, transcripts, files and timers around the pure call engine. See docs/specs/call-mode.md.
-import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { openAudio, type AudioSession } from "../audio/device.js";
-import { bubbleTakesText, bubbleWanted, sendToBubble, startBubble, stopBubble } from "../bubble.js";
+import { bubbleTakesText, bubbleWanted, leaveBubble, sendToBubble, startBubble, stopBubble } from "../bubble.js";
 import { CONFIG, debug, envNum, log, PKG } from "../config.js";
 import { thinkingTick } from "../cues.js";
 import { recordStep } from "../flight.js";
@@ -15,7 +15,7 @@ import { CancelledError, errorMessage, sleep, toError } from "../proc.js";
 import { speak, type Reply } from "../speech/replies.js";
 import { CallMail, take, type Entry } from "../mail/mailroom.js";
 import { parseCall } from "../../hooks/voice-shapes.mjs";
-import { callFile, levelsFile, muteFile, permissionFile, readJson, setOwnSession, showPhase, voiceModeDir } from "../state/voice-mode.js";
+import { callFile, isAlive, levelsFile, muteFile, permissionFile, readJson, setOwnSession, showPhase, writeCall } from "../state/voice-mode.js";
 import { partialsAvailable, prewarm, transcribeBuffer, transcribePartial } from "../stt.js";
 import { PERMISSION_NOTICE } from "../texts.js";
 import { trackSpeaking } from "../voice.js";
@@ -30,6 +30,7 @@ const missedNote = (count: number, error: string) =>
   `so you may have missed words. Tell them, say what you did hear, and that the failure is recorded in ${sttFailureFile()}.)`;
 
 const WATCH_MS = 250;
+const HANDOVER_MS = 10_000;
 const EARLY_FAILURE_MS = 300;
 // Fractions are fine: the tests use seconds.
 const IDLE_MS = Math.max(0.01, envNum("VOICE_MCP_CALL_IDLE_MINUTES", 30)) * 60_000;
@@ -75,6 +76,8 @@ export class Call {
   private sttError = "";
   private wakers = new Set<() => void>();
   private mail: CallMail | null = null;
+  private startedAt = 0;
+  private movingTo: number | null = null;
 
   get on(): boolean {
     return this.engine.phase === "on";
@@ -91,15 +94,18 @@ export class Call {
     this.endedBecause = "";
     rmSync(muteFile(), { force: true });
     rmSync(permissionFile(), { force: true });
-    const startedAt = Date.now();
+    const now = Date.now();
+    const handed = parseCall(readJson(callFile()));
+    const handedAt = handed?.movingTo === process.pid ? handed.startedAt : null;
+    this.startedAt = handedAt ?? now;
+    this.movingTo = null;
     const duplex = session.interrupt === "none" ? "half" : "full";
-    this.engine = initial({ interrupt: session.interrupt, thinkingTick: CONFIG.callThinkingSound, idleMs: IDLE_MS }, startedAt);
-    mkdirSync(voiceModeDir(), { recursive: true });
-    writeFileSync(callFile(), JSON.stringify({ pid: process.pid, startedAt, duplex }));
+    this.engine = initial({ interrupt: session.interrupt, thinkingTick: CONFIG.callThinkingSound, idleMs: IDLE_MS }, now);
+    writeCall({ pid: process.pid, startedAt: this.startedAt, duplex });
     this.mail = new CallMail();
     this.watch = setInterval(() => this.poll(), WATCH_MS);
     this.arm();
-    startBubble();
+    startBubble({ replacing: handedAt !== null });
     this.loop = this.run(session, ctl.signal).catch((e: unknown) => {
       if (this.ctl !== ctl || e instanceof CancelledError) return;
       this.finish("mic-lost", `voice-mcp lost the microphone: ${errorMessage(e)}`);
@@ -255,10 +261,19 @@ export class Call {
     ctl!.abort();
     this.mail?.close();
     this.mail = null;
-    rmSync(callFile(), { force: true });
+    if (this.movingTo === null) {
+      rmSync(callFile(), { force: true });
+      stopBubble();
+    } else {
+      // No session: this window's Voice Buddy stops at once, and the new window's hook names itself.
+      writeCall({ pid: process.pid, startedAt: this.startedAt, movingTo: this.movingTo });
+      leaveBubble();
+      setTimeout(() => {
+        if (!this.on && parseCall(readJson(callFile()))?.pid === process.pid) rmSync(callFile(), { force: true });
+      }, HANDOVER_MS).unref(); // the new window never took the call (its start was cancelled, or another took the mic)
+    }
     rmSync(muteFile(), { force: true });
     rmSync(levelsFile(), { force: true });
-    stopBubble();
     showPhase(null);
     const closed = session!.close(); // stops the recorder now; gives the mic back once it has exited
     for (const wake of this.wakers) wake();
@@ -343,6 +358,10 @@ export class Call {
     if (this.engine.phase !== "on") return;
     const mark = parseCall(readJson(callFile()));
     if (mark?.pid !== process.pid) return this.finish("session-ended", "the session ended");
+    if (mark.movingTo !== null && isAlive(mark.movingTo)) {
+      this.movingTo = mark.movingTo;
+      return this.finish("session-ended", "the user moved the call to another window");
+    }
     setOwnSession(mark.session); // the hook added it: this window's session, so another window's typing can't stop us
     if (existsSync(permissionFile())) {
       rmSync(permissionFile(), { force: true });

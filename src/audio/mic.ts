@@ -3,7 +3,7 @@ import { closeSync, linkSync, mkdirSync, openSync, renameSync, statSync, unlinkS
 import path from "node:path";
 import { CONFIG, debug } from "../config.js";
 import { CancelledError, sleep } from "../proc.js";
-import { isAlive, readJson } from "../state/voice-mode.js";
+import { askCallToMove, isAlive, readJson } from "../state/voice-mode.js";
 import type { Purpose } from "./device.js";
 
 const STALE_AFTER_MS = 10 * 60_000;
@@ -24,7 +24,7 @@ export const lockFile = () => path.join(CONFIG.cacheDir, "mic.lock");
 
 export const ON_A_CALL_ELSEWHERE =
   "The user is on a call in another window (another Claude window, Claude Desktop or Cursor holds the speaker and " +
-  "microphone for it). Tell the user on screen; voice here works again once that call ends.";
+  "microphone for it). Tell the user on screen; voice here works again once that call ends, or when they start a call here, which moves it.";
 
 function readOwner(file: string): Owner | null {
   const o = readJson(file);
@@ -138,7 +138,10 @@ export async function acquireMicLock(opts: AcquireOptions = {}): Promise<() => v
       takeOver(file, ino);
       continue;
     }
-    if (readOwner(file)?.call) throw new MicBusyError(ON_A_CALL_ELSEWHERE);
+    if (readOwner(file)?.call) {
+      if (!opts.call) throw new MicBusyError(ON_A_CALL_ELSEWHERE);
+      askCallToMove();
+    }
     if (!waiting) {
       waiting = true;
       opts.onWait?.();
