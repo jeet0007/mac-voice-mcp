@@ -8,7 +8,7 @@ import { flightEvent } from "../flight.js";
 import { prepareForKokoro } from "../kokoro-text.js";
 import { isKokoroInstalled, KOKORO_RATE, kokoroEnabled, kokoroWorker } from "../kokoro.js";
 import { resamplePcm16, wavSeconds } from "../pcm.js";
-import { CancelledError, run, SetupError, tail, toError, which, type RunResult } from "../proc.js";
+import { CancelledError, run, SetupError, sleep, tail, toError, which, type RunResult } from "../proc.js";
 
 export interface Spoken {
   engine: "kokoro" | "built-in";
@@ -139,15 +139,42 @@ export interface KokoroSpeech {
   readonly stats: { firstAudioMs: number; coldStart: boolean };
 }
 
+// On a call, silence before the first word reads as "you didn't hear me", so a short gap later is the lesser harm.
+export const MAX_PREROLL_MS = 1500;
+
+export interface Arrived {
+  at: number;
+  chars: number;
+  audioMs: number;
+}
+
+// When to start playing so every later chunk is ready before playback reaches it, at the speed of the latest one.
+export function prerollUntil(requestedAt: number, arrived: readonly Arrived[], toCome: readonly number[]): number {
+  const last = arrived.at(-1)!;
+  const before = arrived.at(-2)?.at ?? requestedAt;
+  const genPerChar = (last.at - before) / Math.max(1, last.chars);
+  const audioPerChar = arrived.reduce((n, a) => n + a.audioMs, 0) / Math.max(1, arrived.reduce((n, a) => n + a.chars, 0));
+  let readyAt = last.at;
+  let playedBefore = arrived.reduce((n, a) => n + a.audioMs, 0);
+  let start = -Infinity;
+  for (const chars of toCome) {
+    readyAt += genPerChar * chars;
+    start = Math.max(start, readyAt - playedBefore);
+    playedBefore += audioPerChar * chars;
+  }
+  return Math.min(start, arrived[0]!.at + MAX_PREROLL_MS);
+}
+
 export function kokoroSpeech(text: string, signal: AbortSignal): KokoroSpeech {
   const chunks = prepareForKokoro(text);
   const t0 = Date.now();
   const stats = { firstAudioMs: 0, coldStart: false };
   let handed = 0;
-  let playsUntil = 0;
 
   async function* pcm(): AsyncGenerator<Buffer> {
     const ready: Buffer[] = [];
+    const arrived: Arrived[] = [];
+    let playsUntil: number | null = null;
     const s: { end?: { error?: Error }; wake?: () => void } = {};
     const cancel = new AbortController();
     const onAbort = () => cancel.abort();
@@ -158,9 +185,13 @@ export function kokoroSpeech(text: string, signal: AbortSignal): KokoroSpeech {
         (seq, audio) => {
           const now = Date.now();
           if (seq === 0) stats.firstAudioMs = now - t0;
-          else if (now > playsUntil) flightEvent("speak.gap", { seq, ms: Math.round(now - playsUntil) });
           const sound = withPause(audio, chunks[seq]!, seq === chunks.length - 1);
-          playsUntil = Math.max(playsUntil, now) + (sound.length / 2 / KOKORO_RATE) * 1000;
+          const audioMs = (sound.length / 2 / KOKORO_RATE) * 1000;
+          arrived.push({ at: now, chars: chunks[seq]!.length, audioMs });
+          if (playsUntil !== null) {
+            if (now > playsUntil) flightEvent("speak.gap", { seq, ms: Math.round(now - playsUntil) });
+            playsUntil = Math.max(playsUntil, now) + audioMs;
+          }
           ready.push(sound);
           s.wake?.();
         },
@@ -171,17 +202,30 @@ export function kokoroSpeech(text: string, signal: AbortSignal): KokoroSpeech {
         (e: unknown) => (s.end = { error: toError(e) }),
       )
       .finally(() => s.wake?.());
+    const woken = () => new Promise<void>((resolve) => (s.wake = resolve));
     try {
       for (;;) {
+        if (playsUntil === null && ready.length && !s.end) {
+          const hold = prerollUntil(t0, arrived, chunks.slice(arrived.length).map((c) => c.length)) - Date.now();
+          if (hold > 0) {
+            await Promise.race([woken(), sleep(hold)]);
+            continue;
+          }
+        }
         const next = ready.shift();
         if (next) {
+          if (playsUntil === null) {
+            const buffered = arrived.reduce((n, a) => n + a.audioMs, 0);
+            if (arrived.length > 1) flightEvent("speak.preroll", { chunks: arrived.length, ms: Math.round(Date.now() - arrived[0]!.at) });
+            playsUntil = Date.now() + buffered;
+          }
           handed++;
           yield next;
         } else if (s.end) {
           if (s.end.error) throw s.end.error;
           return;
         } else {
-          await new Promise<void>((resolve) => (s.wake = resolve));
+          await woken();
         }
       }
     } finally {

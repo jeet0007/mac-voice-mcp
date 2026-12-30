@@ -9,6 +9,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 - **Starting a call in another window moves the call there.** Before, a second window refused until you hung up in the first. Now the first window lets go, the second takes the mic within about half a second, and the call bubble stays on screen with its timer running. The first window's Claude is told the call moved. A voice turn in another window still gives up at once.
 
+### Fixed
+
+- **Claude's spoken replies no longer go quiet between sentences on a busy Mac.** When the Kokoro voice synthesizes slower than it plays, the reply now waits up to 1.5 s before it starts, instead of stopping for a second or two between sentences.
+
 ## [0.13.0] - 2026-12-11
 
 ### Added
